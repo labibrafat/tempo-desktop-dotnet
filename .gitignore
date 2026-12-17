@@ -1,0 +1,11 @@
+bin/
+obj/
+dist/
+publish/
+publish-fdd/
+.vs/
+*.user
+*.suo
+*.zip
+*.exe
+*.msi

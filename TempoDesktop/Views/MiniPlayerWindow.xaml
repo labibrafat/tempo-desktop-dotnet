@@ -1,0 +1,69 @@
+<Window x:Class="TempoDesktop.Views.MiniPlayerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        mc:Ignorable="d"
+        Title="Tempo Mini Player"
+        Height="130" Width="380"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        MouseDown="OnWindowMouseDown">
+
+    <Border Background="#E618181C" CornerRadius="16" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="14">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top row: Album Art + Song Details + Controls -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Album Art Thumbnail -->
+                <Border Grid.Column="0" Width="52" Height="52" CornerRadius="8" Background="#22222A" ClipToBounds="True" Margin="0,0,12,0">
+                    <Image x:Name="ImgThumb" Stretch="UniformToFill"/>
+                </Border>
+
+                <!-- Title & Artist -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding NowPlayingTitle, FallbackValue='Nothing Playing'}" FontWeight="SemiBold" FontSize="14" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding NowPlayingArtist, FallbackValue='Tempo'}" FontSize="12" Foreground="#888899" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <!-- Playback Buttons & Close -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Click="OnPrevClicked" Width="28" Height="28" Padding="0" Background="Transparent" BorderThickness="0" Margin="0,0,4,0">
+                        <TextBlock Text="⏮" Foreground="#CCCCCC" FontSize="11"/>
+                    </Button>
+                    <Button Click="OnPlayPauseClicked" Width="32" Height="32" Padding="0" Background="#33FFFFFF" BorderThickness="0" Margin="0,0,4,0">
+                        <TextBlock Text="⏯" Foreground="#FFFFFF" FontSize="13"/>
+                    </Button>
+                    <Button Click="OnNextClicked" Width="28" Height="28" Padding="0" Background="Transparent" BorderThickness="0" Margin="0,0,8,0">
+                        <TextBlock Text="⏭" Foreground="#CCCCCC" FontSize="11"/>
+                    </Button>
+                    <Button Click="OnRestoreClicked" Width="24" Height="24" Padding="0" Background="Transparent" BorderThickness="0" ToolTip="Expand to full dashboard">
+                        <TextBlock Text="↗" Foreground="#888899" FontSize="12"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Progress Bar -->
+            <ProgressBar Grid.Row="1" Value="{Binding NowPlayingProgress, Mode=OneWay}" Maximum="100" Height="3" Background="#2A2A35" Foreground="#6366F1" BorderThickness="0" Margin="0,8,0,4"/>
+
+            <!-- Lyrics Ticker -->
+            <TextBlock Grid.Row="2" Text="{Binding CurrentLyricLine, FallbackValue=''}" FontSize="11" Foreground="#A0A0FF" TextTrimming="CharacterEllipsis" TextAlignment="Center" Height="14"/>
+        </Grid>
+    </Border>
+</Window>
