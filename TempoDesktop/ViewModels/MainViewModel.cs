@@ -23,6 +23,9 @@ public class MainViewModel : INotifyPropertyChanged
     private string _currentLyricLine = "";
     private string _nextLyricLine = "";
     private bool _isLoadingLyrics;
+    private bool _isUserSeeking;
+    private double _scrubProgressPercent;
+    private long _scrubPositionMs;
     private string _syncStatus = "Ready";
     private string? _lastLyricsTrackKey;
     private bool _lyricsDemandActive;
@@ -54,7 +57,15 @@ public class MainViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(HasNowPlaying));
                 OnPropertyChanged(nameof(NowPlayingTitle));
                 OnPropertyChanged(nameof(NowPlayingArtist));
-                OnPropertyChanged(nameof(NowPlayingProgress));
+                if (!_isUserSeeking)
+                {
+                    OnPropertyChanged(nameof(NowPlayingProgress));
+                    OnPropertyChanged(nameof(DisplayElapsedText));
+                }
+                OnPropertyChanged(nameof(DisplayDurationText));
+                OnPropertyChanged(nameof(IsPlaying));
+                OnPropertyChanged(nameof(CanSeek));
+                OnPropertyChanged(nameof(SeekTooltipText));
                 OnPropertyChanged(nameof(PlayPauseGlyph));
                 OnPropertyChanged(nameof(TrackingBadgeText));
                 OnPropertyChanged(nameof(IsCurrentQualified));
@@ -66,8 +77,37 @@ public class MainViewModel : INotifyPropertyChanged
     public bool HasNowPlaying => _nowPlaying != null && !string.IsNullOrEmpty(_nowPlaying.Title);
     public string NowPlayingTitle => _nowPlaying?.Title ?? "Nothing Playing";
     public string NowPlayingArtist => _nowPlaying?.Artist ?? "Play music in Spotify, Mornye, Media Player, or a browser";
-    public double NowPlayingProgress => _nowPlaying?.ProgressPercent ?? 0.0;
-    public string PlayPauseGlyph => _nowPlaying?.IsPlaying == true ? "⏸" : "▶";
+    public double NowPlayingProgress => _isUserSeeking
+        ? _scrubProgressPercent
+        : (_nowPlaying?.ProgressPercent ?? 0.0);
+
+    public string DisplayElapsedText => _isUserSeeking
+        ? TimeSpan.FromMilliseconds(_scrubPositionMs).ToString(@"m\:ss")
+        : (_nowPlaying?.FormattedElapsed ?? "0:00");
+
+    public string DisplayDurationText => _nowPlaying?.FormattedDuration ?? "--:--";
+
+    public bool IsUserSeeking
+    {
+        get => _isUserSeeking;
+        private set
+        {
+            if (_isUserSeeking != value)
+            {
+                _isUserSeeking = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool IsPlaying => _nowPlaying?.IsPlaying == true;
+    public bool CanSeek => _nowPlaying?.CanSeek == true && _nowPlaying.DurationMs > 0;
+    public string SeekTooltipText => _nowPlaying == null
+        ? ""
+        : CanSeek
+            ? $"{DisplayElapsedText} / {DisplayDurationText} • Click or drag to seek"
+            : $"{DisplayElapsedText} / {DisplayDurationText} • {_nowPlaying.Source} doesn't allow external seeking";
+    public string PlayPauseGlyph => IsPlaying ? "⏸" : "▶";
     public bool IsCurrentQualified => _nowPlaying?.IsLogged == true;
     public string TrackingBadgeText => !HasNowPlaying
         ? "Idle"
@@ -363,7 +403,7 @@ public class MainViewModel : INotifyPropertyChanged
                     _ = LoadLyricsAsync(info.Title, info.Artist, info.Album, info.DurationMs);
                 }
             }
-            else if (_lyrics != null && _lyrics.Synced.Count > 0)
+            else if (_lyrics != null && _lyrics.Synced.Count > 0 && !_isUserSeeking)
             {
                 UpdateActiveLyricLines(info.DisplayPositionMs);
             }
@@ -513,6 +553,66 @@ public class MainViewModel : INotifyPropertyChanged
     public async Task PlayPauseAsync() => await _mediaListener.TryTogglePlayPauseAsync();
     public async Task NextTrackAsync() => await _mediaListener.TrySkipNextAsync();
     public async Task PreviousTrackAsync() => await _mediaListener.TrySkipPreviousAsync();
+
+    public void BeginScrub(double percent)
+    {
+        IsUserSeeking = true;
+        UpdateScrub(percent);
+    }
+
+    public void UpdateScrub(double percent)
+    {
+        double clamped = Math.Clamp(percent, 0.0, 100.0);
+        _scrubProgressPercent = clamped;
+
+        long durationMs = _nowPlaying?.DurationMs ?? 0;
+        _scrubPositionMs = durationMs > 0
+            ? (long)Math.Round(durationMs * (clamped / 100.0))
+            : 0;
+
+        OnPropertyChanged(nameof(NowPlayingProgress));
+        OnPropertyChanged(nameof(DisplayElapsedText));
+        OnPropertyChanged(nameof(SeekTooltipText));
+
+        if (_lyrics != null && _lyrics.Synced.Count > 0)
+        {
+            UpdateActiveLyricLines(_scrubPositionMs);
+        }
+    }
+
+    public async Task CommitScrubAsync(double percent)
+    {
+        UpdateScrub(percent);
+        await SeekToPercentAsync(percent);
+        IsUserSeeking = false;
+        OnPropertyChanged(nameof(NowPlayingProgress));
+        OnPropertyChanged(nameof(DisplayElapsedText));
+        OnPropertyChanged(nameof(SeekTooltipText));
+    }
+
+    public void CancelScrub()
+    {
+        if (!_isUserSeeking) return;
+        IsUserSeeking = false;
+        if (_lyrics != null && _lyrics.Synced.Count > 0)
+        {
+            UpdateActiveLyricLines(_nowPlaying?.DisplayPositionMs ?? 0);
+        }
+        OnPropertyChanged(nameof(NowPlayingProgress));
+        OnPropertyChanged(nameof(DisplayElapsedText));
+        OnPropertyChanged(nameof(SeekTooltipText));
+    }
+
+    public async Task SeekToPercentAsync(double percent)
+    {
+        var np = _nowPlaying;
+        if (np == null || np.DurationMs <= 0)
+            return;
+
+        double clamped = Math.Clamp(percent, 0.0, 100.0);
+        long targetMs = (long)Math.Round(np.DurationMs * (clamped / 100.0));
+        await _mediaListener.TrySeekAsync(targetMs);
+    }
 
     public void DeletePlay(long id)
     {

@@ -267,6 +267,96 @@ public class ReliabilityTests : IDisposable
         Assert.Equal("0:50", fallback.FormattedElapsed);
     }
 
+    [Fact]
+    public void MediaListenerService_ExtrapolateTimelineSeconds_AdvancesWhilePlayingAndClamps()
+    {
+        var updatedAt = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
+        var now = updatedAt.AddSeconds(3.5);
+
+        // Playing: adds elapsed drift since LastUpdatedTime
+        double playingPos = MediaListenerService.ExtrapolateTimelineSeconds(40.0, updatedAt, now, isPlaying: true, durationSec: 180.0);
+        Assert.Equal(43.5, playingPos, precision: 2);
+
+        // Paused: stays frozen at reported position
+        double pausedPos = MediaListenerService.ExtrapolateTimelineSeconds(40.0, updatedAt, now, isPlaying: false, durationSec: 180.0);
+        Assert.Equal(40.0, pausedPos, precision: 2);
+
+        // Clamped at duration
+        double clampedPos = MediaListenerService.ExtrapolateTimelineSeconds(179.0, updatedAt, now, isPlaying: true, durationSec: 180.0);
+        Assert.Equal(180.0, clampedPos, precision: 2);
+    }
+
+    [Fact]
+    public void ArtworkColorExtractor_BuildPaletteFromSeed_DerivesWarmDarkSurfaceAndLuminousAccent()
+    {
+        // Warm golden-amber album art seed
+        var warm = ArtworkColorExtractor.BuildPaletteFromSeed(210, 155, 70);
+        Assert.True(warm.SurfaceBg.R > warm.SurfaceBg.B);
+        Assert.True(warm.SurfaceBg.R < 60); // stays dark for legibility
+        Assert.True(warm.Accent.R > 180);   // luminous accent
+        Assert.True(warm.OnAccent.R < 50);  // dark icon on luminous accent
+
+        // Monochrome artwork falls back cleanly to crisp neutral silver accent
+        var mono = ArtworkColorExtractor.BuildPaletteFromSeed(128, 128, 128);
+        Assert.Equal(0xE4, mono.Accent.R);
+        Assert.Equal(0xE4, mono.Accent.G);
+        Assert.Equal(0xE7, mono.Accent.B);
+    }
+
+    [Fact]
+    public void MainViewModel_Scrubbing_UpdatesElapsedAndSyncedLyricsContinuously()
+    {
+        var configService = new ConfigService(_configPath);
+        var db = new DatabaseService(Path.Combine(_tempDir, "queue_scrub.db"));
+        using var guard = new MusicGuardService();
+        using var listener = new MediaListenerService(configService, db, guard);
+        using var sync = new SyncClientService(configService, db, new PhoneDiscoveryService());
+        using var pairing = new PairingService(configService);
+        using var discord = new DiscordRpcService(configService);
+        using var lyricsSvc = new LyricsService();
+        var settingsVm = new SettingsViewModel(configService, isAutostartEnabledProvider: () => false);
+        var vm = new MainViewModel(configService, db, listener, sync, pairing, discord, lyricsSvc, settingsVm);
+
+        vm.NowPlaying = new NowPlayingInfo
+        {
+            Title = "Test Song",
+            Artist = "Test Artist",
+            DurationMs = 100_000,
+            PositionMs = 10_000,
+            IsPlaying = true,
+            CanSeek = true
+        };
+        vm.Lyrics = new LyricsResult
+        {
+            Found = true,
+            Synced = new List<LyricsLine>
+            {
+                new() { Time = 5, Text = "Line One" },
+                new() { Time = 30, Text = "Line Two" },
+                new() { Time = 60, Text = "Line Three" },
+                new() { Time = 85, Text = "Line Four" }
+            }
+        };
+
+        vm.BeginScrub(35.0);
+        Assert.True(vm.IsUserSeeking);
+        Assert.Equal(35.0, vm.NowPlayingProgress);
+        Assert.Equal("0:35", vm.DisplayElapsedText);
+        Assert.Equal("Line Two", vm.CurrentLyricLine);
+        Assert.Equal("Line Three", vm.NextLyricLine);
+
+        vm.UpdateScrub(70.0);
+        Assert.Equal("1:10", vm.DisplayElapsedText);
+        Assert.Equal("Line Three", vm.CurrentLyricLine);
+        Assert.Equal("Line Four", vm.NextLyricLine);
+
+        vm.CancelScrub();
+        Assert.False(vm.IsUserSeeking);
+        Assert.Equal("0:10", vm.DisplayElapsedText);
+        Assert.Equal("Line One", vm.CurrentLyricLine);
+        Assert.Equal("Line Two", vm.NextLyricLine);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

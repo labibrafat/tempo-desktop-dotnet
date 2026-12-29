@@ -28,6 +28,9 @@ public class NowPlayingInfo
     [JsonPropertyName("is_playing")]
     public bool IsPlaying { get; set; }
 
+    [JsonPropertyName("can_seek")]
+    public bool CanSeek { get; set; }
+
     [JsonPropertyName("is_logged")]
     public bool IsLogged { get; set; }
 

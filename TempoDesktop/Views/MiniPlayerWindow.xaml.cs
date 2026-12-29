@@ -1,17 +1,22 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using TempoDesktop.Controls;
+using TempoDesktop.Helpers;
 using TempoDesktop.ViewModels;
+using Color = System.Windows.Media.Color;
 
 namespace TempoDesktop.Views;
 
 public partial class MiniPlayerWindow : Window
 {
-    private const double CompactHeight = 148;
-    private const double ExpandedHeight = 264;
+    private const double CompactHeight = 142;
+    private const double ExpandedHeight = 256;
 
     private readonly MainViewModel _viewModel;
     private readonly Action _onRestoreRequested;
@@ -26,26 +31,19 @@ public partial class MiniPlayerWindow : Window
         _onRestoreRequested = onRestoreRequested;
         DataContext = _viewModel;
 
-        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        RootClipGrid.SizeChanged += OnRootSizeChanged;
+        ApplyAdaptivePalette(null);
 
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        MiniSeekBar.ScrubStarted += p => _viewModel.BeginScrub(p);
+        MiniSeekBar.ScrubMoved += p => _viewModel.UpdateScrub(p);
+        MiniSeekBar.ScrubCommitted += async p => await _viewModel.CommitScrubAsync(p);
+        MiniSeekBar.ScrubCancelled += () => _viewModel.CancelScrub();
         UpdateThumbnail();
 
         // Position in bottom right corner above taskbar
         var workingArea = SystemParameters.WorkArea;
         Left = workingArea.Right - Width - 24;
         Top = workingArea.Bottom - Height - 24;
-    }
-
-    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (RootClipGrid.ActualWidth > 0 && RootClipGrid.ActualHeight > 0)
-        {
-            RootClipGrid.Clip = new RectangleGeometry(
-                new Rect(0, 0, RootClipGrid.ActualWidth, RootClipGrid.ActualHeight),
-                18,
-                18);
-        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -82,19 +80,54 @@ public partial class MiniPlayerWindow : Window
                         bmp.StreamSource = ms;
                         bmp.EndInit();
                         bmp.Freeze();
-                        ImgThumb.Source = bmp;
-                        ImgBackdrop.Source = bmp;
-                        ImgBackdrop.Visibility = Visibility.Visible;
+
+                        ImgThumbBrush.ImageSource = bmp;
+                        ArtFillBorder.Visibility = Visibility.Visible;
+                        TxtArtFallback.Visibility = Visibility.Collapsed;
+
+                        var palette = ArtworkColorExtractor.ExtractFromBitmap(bmp);
+                        ApplyAdaptivePalette(palette);
                         return;
                     }
                 }
                 catch { }
             }
 
-            ImgThumb.Source = null;
-            ImgBackdrop.Source = null;
-            ImgBackdrop.Visibility = Visibility.Collapsed;
+            ImgThumbBrush.ImageSource = null;
+            ArtFillBorder.Visibility = Visibility.Collapsed;
+            TxtArtFallback.Visibility = Visibility.Visible;
+            ApplyAdaptivePalette(null);
         });
+    }
+
+    private void ApplyAdaptivePalette(ArtworkMiniPalette? palette)
+    {
+        if (palette == null)
+        {
+            Resources["MiniSurfaceBrush"] = FindResource("TempoMiniPlayerBgBrush");
+            Resources["MiniBorderBrush"] = FindResource("TempoHairlineStrongBrush");
+            Resources["MiniSecondaryBtnBrush"] = FindResource("TempoSurface2Brush");
+            Resources["MiniSecondaryBtnHoverBrush"] = FindResource("TempoSurface3Brush");
+            Resources["MiniAccentBrush"] = FindResource("TempoAccentBrush");
+            Resources["MiniOnAccentBrush"] = FindResource("TempoOnAccentBrush");
+            Resources["MiniTrackBrush"] = FindResource("TempoSurface3Brush");
+            return;
+        }
+
+        SetFrozenBrush("MiniSurfaceBrush", palette.SurfaceBg);
+        SetFrozenBrush("MiniBorderBrush", palette.BorderTint);
+        SetFrozenBrush("MiniSecondaryBtnBrush", palette.SecondaryButtonBg);
+        SetFrozenBrush("MiniSecondaryBtnHoverBrush", palette.SecondaryButtonHoverBg);
+        SetFrozenBrush("MiniAccentBrush", palette.Accent);
+        SetFrozenBrush("MiniOnAccentBrush", palette.OnAccent);
+        SetFrozenBrush("MiniTrackBrush", palette.TrackBg);
+    }
+
+    private void SetFrozenBrush(string key, Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        Resources[key] = brush;
     }
 
     private void OnToggleLyricsClicked(object sender, RoutedEventArgs e)
@@ -105,12 +138,10 @@ public partial class MiniPlayerWindow : Window
 
         if (_lyricsExpanded)
         {
-            BtnLyricsToggle.SetResourceReference(BackgroundProperty, "TempoAccentContainerBrush");
-            BtnLyricsToggle.SetResourceReference(ForegroundProperty, "TempoAccentBrush");
+            BtnLyricsToggle.SetResourceReference(ForegroundProperty, "MiniAccentBrush");
         }
         else
         {
-            BtnLyricsToggle.ClearValue(BackgroundProperty);
             BtnLyricsToggle.ClearValue(ForegroundProperty);
         }
 
@@ -137,9 +168,23 @@ public partial class MiniPlayerWindow : Window
         }
     }
 
+    private static bool IsInteractiveControl(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase or TempoSeekBar)
+                return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
     private void OnWindowMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left)
+            return;
+
+        if (IsInteractiveControl(e.OriginalSource as DependencyObject))
             return;
 
         if (e.ClickCount == 2)
@@ -167,8 +212,8 @@ public partial class MiniPlayerWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _viewModel.CancelScrub();
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        RootClipGrid.SizeChanged -= OnRootSizeChanged;
         if (_lyricsExpanded)
         {
             _viewModel.SetLyricsDemand(false);

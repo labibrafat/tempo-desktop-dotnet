@@ -35,8 +35,10 @@ public class MediaListenerService : IDisposable
     private double _lastTimelinePositionSec;
     private DateTime _trackStartTime = DateTime.UtcNow;
     private DateTime _lastPollTime = DateTime.UtcNow;
+    private DateTime _suppressTimelineReadUntilUtc = DateTime.MinValue;
     private DateTime? _pausedSinceUtc;
     private bool _isPlaying;
+    private bool _canSeek;
     private bool _isQualified;
     private bool _hasEnqueuedCurrent;
 
@@ -78,8 +80,8 @@ public class MediaListenerService : IDisposable
             Console.WriteLine($"[GSMTC] Error requesting session manager: {ex.Message}");
         }
 
-        // Lightweight 1-second timer for accumulating listen time, repeat-one detection, and session re-check
-        _progressTimer = new System.Threading.Timer(OnProgressTick, null, 1000, 1000);
+        // Lightweight 500ms timer for smooth timeline/lyric sync, repeat-one detection, and session re-check
+        _progressTimer = new System.Threading.Timer(OnProgressTick, null, 500, 500);
         Console.WriteLine("[GSMTC] Native Windows Media Listener started");
     }
 
@@ -173,15 +175,20 @@ public class MediaListenerService : IDisposable
         {
             var playbackInfo = sender.GetPlaybackInfo();
             bool isPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool canSeek = playbackInfo?.Controls?.IsPlaybackPositionEnabled == true;
             bool stateChanged = false;
 
             lock (_stateLock)
             {
-                if (_isPlaying != isPlaying)
+                if (_isPlaying != isPlaying || _canSeek != canSeek)
                 {
-                    _isPlaying = isPlaying;
-                    _pausedSinceUtc = isPlaying ? null : DateTime.UtcNow;
-                    _lastPollTime = DateTime.UtcNow;
+                    if (_isPlaying != isPlaying)
+                    {
+                        _isPlaying = isPlaying;
+                        _pausedSinceUtc = isPlaying ? null : DateTime.UtcNow;
+                        _lastPollTime = DateTime.UtcNow;
+                    }
+                    _canSeek = canSeek;
                     stateChanged = true;
                 }
             }
@@ -230,6 +237,7 @@ public class MediaListenerService : IDisposable
 
             var playbackInfo = session.GetPlaybackInfo();
             bool currentlyPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool canSeek = playbackInfo?.Controls?.IsPlaybackPositionEnabled == true;
 
             Windows.Media.MediaPlaybackType? playbackType = playbackInfo?.PlaybackType;
             if (!playbackType.HasValue || playbackType == Windows.Media.MediaPlaybackType.Unknown)
@@ -239,7 +247,7 @@ public class MediaListenerService : IDisposable
 
             var timeline = session.GetTimelineProperties();
             long durationMs = timeline?.EndTime.TotalMilliseconds > 0 ? (long)timeline.EndTime.TotalMilliseconds : 0;
-            double posSec = timeline?.Position.TotalSeconds ?? 0;
+            double posSec = ComputeEffectiveTimelineSeconds(timeline, currentlyPlaying, durationMs);
 
             string rawTitle = props.Title.Trim();
             string rawArtist = props.Artist?.Trim() ?? "";
@@ -306,6 +314,7 @@ public class MediaListenerService : IDisposable
                     _lastTimelinePositionSec = posSec;
                     _lastPollTime = DateTime.UtcNow;
                     _isPlaying = currentlyPlaying;
+                    _canSeek = canSeek;
                     _pausedSinceUtc = currentlyPlaying ? null : DateTime.UtcNow;
                     _isQualified = false;
                     _hasEnqueuedCurrent = false;
@@ -322,6 +331,7 @@ public class MediaListenerService : IDisposable
 
                     _lastTimelinePositionSec = posSec;
                     _isPlaying = currentlyPlaying;
+                    _canSeek = canSeek;
                     if (currentlyPlaying)
                         _pausedSinceUtc = null;
                     else
@@ -456,9 +466,9 @@ public class MediaListenerService : IDisposable
     {
         if (!_running) return;
 
-        // Every 3 seconds, re-check if a higher-priority session started playing (e.g. Spotify in background)
+        // Every 3 seconds (6 x 500ms ticks), re-check if a higher-priority session started playing
         int ticks = Interlocked.Increment(ref _tickCount);
-        if (ticks % 3 == 0)
+        if (ticks % 6 == 0)
         {
             try
             {
@@ -493,28 +503,40 @@ public class MediaListenerService : IDisposable
                 }
                 _lastPollTime = now;
 
-                // Repeat-one detection via timeline position wrap-around
-                try
+                // Repeat-one detection & real-time extrapolated position via GSMTC timeline
+                if (now < _suppressTimelineReadUntilUtc)
                 {
-                    var timeline = _currentSession?.GetTimelineProperties();
-                    if (timeline != null)
+                    if (delta is > 0 and < 3.0)
                     {
-                        double newPosSec = timeline.Position.TotalSeconds;
-                        int minSec = _configService.Config.MinListenSeconds;
-                        if (_isQualified &&
-                            _lastTimelinePositionSec > Math.Max(15, minSec) &&
-                            newPosSec >= 0 && newPosSec < 5.0)
-                        {
-                            repeatedTrack = FinalizeAndEnqueueCurrentLocked();
-                            _trackStartTime = DateTime.UtcNow;
-                            _accumulatedPlayTime = 0.0;
-                            _isQualified = false;
-                            _hasEnqueuedCurrent = false;
-                        }
-                        _lastTimelinePositionSec = newPosSec;
+                        _lastTimelinePositionSec = Math.Min(
+                            _currentDurationMs > 0 ? _currentDurationMs / 1000.0 : double.MaxValue,
+                            _lastTimelinePositionSec + delta);
                     }
                 }
-                catch { }
+                else
+                {
+                    try
+                    {
+                        var timeline = _currentSession?.GetTimelineProperties();
+                        if (timeline != null)
+                        {
+                            double newPosSec = ComputeEffectiveTimelineSeconds(timeline, isPlaying: true, _currentDurationMs);
+                            int minSec = _configService.Config.MinListenSeconds;
+                            if (_isQualified &&
+                                _lastTimelinePositionSec > Math.Max(15, minSec) &&
+                                newPosSec >= 0 && newPosSec < 5.0)
+                            {
+                                repeatedTrack = FinalizeAndEnqueueCurrentLocked();
+                                _trackStartTime = DateTime.UtcNow;
+                                _accumulatedPlayTime = 0.0;
+                                _isQualified = false;
+                                _hasEnqueuedCurrent = false;
+                            }
+                            _lastTimelinePositionSec = newPosSec;
+                        }
+                    }
+                    catch { }
+                }
 
                 UpdateQualificationLocked();
                 shouldNotify = true;
@@ -540,6 +562,47 @@ public class MediaListenerService : IDisposable
         {
             NotifyPlaybackChanged();
         }
+    }
+
+    private static double ComputeEffectiveTimelineSeconds(
+        GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline,
+        bool isPlaying,
+        long durationMs)
+    {
+        if (timeline == null)
+            return 0;
+
+        return ExtrapolateTimelineSeconds(
+            timeline.Position.TotalSeconds,
+            timeline.LastUpdatedTime,
+            DateTimeOffset.UtcNow,
+            isPlaying,
+            durationMs / 1000.0);
+    }
+
+    internal static double ExtrapolateTimelineSeconds(
+        double reportedPosSec,
+        DateTimeOffset lastUpdatedUtc,
+        DateTimeOffset nowUtc,
+        bool isPlaying,
+        double durationSec)
+    {
+        double pos = Math.Max(0.0, reportedPosSec);
+        if (isPlaying && lastUpdatedUtc.Year >= 2000)
+        {
+            double driftSec = (nowUtc - lastUpdatedUtc).TotalSeconds;
+            if (driftSec is > 0.0 and < 600.0)
+            {
+                pos += driftSec;
+            }
+        }
+
+        if (durationSec > 0.0 && pos > durationSec)
+        {
+            pos = durationSec;
+        }
+
+        return pos;
     }
 
     internal (string Title, string Artist)? EvaluatePausedFlushLocked(DateTime nowUtc)
@@ -674,6 +737,7 @@ public class MediaListenerService : IDisposable
                 _lastTimelinePositionSec = 0;
                 _pausedSinceUtc = null;
                 _isPlaying = false;
+                _canSeek = false;
                 _isQualified = false;
                 _hasEnqueuedCurrent = false;
             }
@@ -707,6 +771,7 @@ public class MediaListenerService : IDisposable
                 ListenedMs = (long)(_accumulatedPlayTime * 1000.0),
                 PositionMs = _lastTimelinePositionSec > 0 ? (long)(_lastTimelinePositionSec * 1000.0) : 0,
                 IsPlaying = _isPlaying,
+                CanSeek = _canSeek,
                 IsLogged = _isQualified,
                 Thumbnail = _currentThumbnail
             };
@@ -742,6 +807,52 @@ public class MediaListenerService : IDisposable
         if (session != null)
         {
             try { await session.TrySkipPreviousAsync(); } catch { }
+        }
+    }
+
+    public async Task<bool> TrySeekAsync(long positionMs)
+    {
+        GlobalSystemMediaTransportControlsSession? session;
+        long durationMs;
+        lock (_stateLock)
+        {
+            session = _currentSession;
+            durationMs = _currentDurationMs;
+        }
+
+        if (session == null || durationMs <= 0)
+            return false;
+
+        long targetMs = Math.Clamp(positionMs, 0, durationMs);
+        long startTicks = 0;
+        try
+        {
+            var timeline = session.GetTimelineProperties();
+            if (timeline != null)
+                startTicks = timeline.StartTime.Ticks;
+        }
+        catch { }
+
+        long targetTicks = startTicks + (targetMs * TimeSpan.TicksPerMillisecond);
+
+        try
+        {
+            bool ok = await session.TryChangePlaybackPositionAsync(targetTicks);
+            if (ok)
+            {
+                lock (_stateLock)
+                {
+                    _lastTimelinePositionSec = targetMs / 1000.0;
+                    _lastPollTime = DateTime.UtcNow;
+                    _suppressTimelineReadUntilUtc = DateTime.UtcNow.AddMilliseconds(900);
+                }
+                NotifyPlaybackChanged();
+            }
+            return ok;
+        }
+        catch
+        {
+            return false;
         }
     }
 

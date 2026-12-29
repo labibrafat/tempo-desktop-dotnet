@@ -3,9 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:controls="clr-namespace:TempoDesktop.Controls"
         mc:Ignorable="d"
         Title="Tempo Mini Player"
-        Height="148" Width="372"
+        Height="142" Width="372"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -17,155 +18,230 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <!-- Compact squircle transport button using local mini-player palette brushes -->
+        <Style x:Key="MiniSecondaryTransportStyle" TargetType="Button">
+            <Setter Property="Width" Value="44"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="{DynamicResource MiniSecondaryBtnBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TempoTextPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="12">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MiniSecondaryBtnHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="MiniPrimaryTransportStyle" TargetType="Button">
+            <Setter Property="Width" Value="60"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="{DynamicResource MiniAccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource MiniOnAccentBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="13">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.78"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="MiniUtilityButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TempoTextSecondaryBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MiniSecondaryBtnBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TempoTextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.78"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <Grid x:Name="RootClipGrid">
-        <Border Background="{DynamicResource TempoMiniPlayerBgBrush}" CornerRadius="18"/>
+    <Border x:Name="OuterCard"
+            Background="{DynamicResource MiniSurfaceBrush}"
+            BorderBrush="{DynamicResource MiniBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="18"
+            Padding="14,13">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="86"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-        <Image x:Name="ImgBackdrop" Stretch="UniformToFill" Opacity="0.42" Visibility="Collapsed">
-            <Image.Effect>
-                <BlurEffect Radius="44"/>
-            </Image.Effect>
-        </Image>
+            <!-- Top Row: Rounded Artwork | Title+Artist+Squircle Transport | Utility Rail -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-        <Border CornerRadius="18">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#78000000" Offset="0"/>
-                    <GradientStop Color="#BE000000" Offset="1"/>
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
-
-        <Border CornerRadius="18" BorderBrush="{DynamicResource TempoHairlineStrongBrush}" BorderThickness="1" Padding="14,12">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="88"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: 76x76 Album Art with subtle qualified indicator -->
-                    <Border Grid.Column="0" Width="76" Height="76" CornerRadius="12"
-                            Background="{DynamicResource TempoSurface2Brush}"
-                            BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1"
-                            ClipToBounds="True" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <Grid>
-                            <TextBlock Text="♪" FontSize="28" Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Image x:Name="ImgThumb" Stretch="UniformToFill"/>
-                            <Border Width="8" Height="8" CornerRadius="4"
-                                    Background="{DynamicResource TempoPositiveBrush}"
-                                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                    Margin="0,0,5,5"
-                                    Visibility="{Binding IsCurrentQualified, Converter={StaticResource BoolToVis}}"
-                                    ToolTip="Qualified for Tempo sync"/>
-                        </Grid>
-                    </Border>
-
-                    <!-- Center: Title/Artist stacked above inline transport -->
-                    <Grid Grid.Column="1" VerticalAlignment="Stretch" Margin="0,2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0" VerticalAlignment="Top">
-                            <TextBlock Text="{Binding NowPlayingTitle, FallbackValue='Nothing Playing'}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TempoTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Text="{Binding NowPlayingArtist, FallbackValue='Tempo'}" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Bottom">
-                            <Button Content="⏮" Click="OnPrevClicked" Style="{StaticResource TempoIconButtonStyle}" Width="30" Height="30" FontSize="10.5" Margin="0,0,6,0" ToolTip="Previous"/>
-                            <Button Content="{Binding PlayPauseGlyph, FallbackValue='▶'}" Click="OnPlayPauseClicked" Style="{StaticResource TempoAccentIconButtonStyle}" Width="34" Height="34" FontSize="12" Margin="0,0,6,0" ToolTip="Play / Pause"/>
-                            <Button Content="⏭" Click="OnNextClicked" Style="{StaticResource TempoIconButtonStyle}" Width="30" Height="30" FontSize="10.5" ToolTip="Next"/>
-                        </StackPanel>
+                <!-- Left: 74x74 genuinely rounded artwork via ImageBrush -->
+                <Border Grid.Column="0" Width="74" Height="74" CornerRadius="12"
+                        Background="{DynamicResource MiniSecondaryBtnBrush}"
+                        VerticalAlignment="Center" Margin="0,0,13,0">
+                    <Grid>
+                        <TextBlock x:Name="TxtArtFallback" Text="♪" FontSize="28"
+                                   Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.55"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Border x:Name="ArtFillBorder" CornerRadius="12" Visibility="Collapsed">
+                            <Border.Background>
+                                <ImageBrush x:Name="ImgThumbBrush" Stretch="UniformToFill"/>
+                            </Border.Background>
+                        </Border>
+                        <Border Width="8" Height="8" CornerRadius="4"
+                                Background="{DynamicResource TempoPositiveBrush}"
+                                HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="0,0,5,5"
+                                Visibility="{Binding IsCurrentQualified, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Qualified for Tempo sync"/>
                     </Grid>
+                </Border>
 
-                    <!-- Right: Stacked Utility Rail (Expand + Lyrics Toggle) -->
-                    <Grid Grid.Column="2" Margin="8,2,0,2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-
-                        <Button Grid.Row="0" Content="⤢" Click="OnRestoreClicked"
-                                Style="{StaticResource TempoGhostButtonStyle}"
-                                Width="30" Height="30" Padding="0" FontSize="13"
-                                VerticalAlignment="Top"
-                                ToolTip="Return to Dashboard"/>
-
-                        <Button x:Name="BtnLyricsToggle" Grid.Row="1" Content="❝" Click="OnToggleLyricsClicked"
-                                Style="{StaticResource TempoGhostButtonStyle}"
-                                Width="30" Height="30" Padding="0" FontSize="14"
-                                VerticalAlignment="Bottom"
-                                ToolTip="Show / hide lyrics"/>
-                    </Grid>
-                </Grid>
-
-                <!-- Thin Progress / Timeline Row -->
-                <Grid Grid.Row="1" Height="24" Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Column="0" Text="{Binding NowPlaying.FormattedElapsed, FallbackValue='0:00'}"
-                               FontSize="10.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextSecondaryBrush}"
-                               VerticalAlignment="Center" Margin="0,0,8,0"/>
-
-                    <ProgressBar Grid.Column="1" Value="{Binding NowPlayingProgress, Mode=OneWay}" Maximum="100"
-                                 Style="{StaticResource TempoProgressBarStyle}" Height="3.5" VerticalAlignment="Center"/>
-
-                    <TextBlock Grid.Column="2" Text="{Binding NowPlaying.FormattedDuration, FallbackValue='--:--'}"
-                               FontSize="10.5" Foreground="{DynamicResource TempoTextTertiaryBrush}"
-                               VerticalAlignment="Center" Margin="8,0,0,0"/>
-                </Grid>
-
-                <!-- Collapsible Lyrics Drawer -->
-                <Grid x:Name="LyricsDrawer" Grid.Row="2" Visibility="Collapsed" Height="116">
+                <!-- Center: Title/Artist stacked above chunky squircle transport -->
+                <Grid Grid.Column="1" VerticalAlignment="Stretch">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" VerticalAlignment="Top">
+                        <TextBlock Text="{Binding NowPlayingTitle, FallbackValue='Nothing Playing'}"
+                                   FontWeight="Bold" FontSize="14.5"
+                                   Foreground="{DynamicResource TempoTextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding NowPlayingArtist, FallbackValue='Tempo'}"
+                                   FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button Click="OnPrevClicked" Style="{StaticResource MiniSecondaryTransportStyle}" Margin="0,0,7,0" ToolTip="Previous">
+                            <Path Data="{StaticResource IconPrevGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                        </Button>
+                        <Button Click="OnPlayPauseClicked" Style="{StaticResource MiniPrimaryTransportStyle}" Margin="0,0,7,0" ToolTip="Play / Pause">
+                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform">
+                                <Path.Style>
+                                    <Style TargetType="Path">
+                                        <Setter Property="Data" Value="{StaticResource IconPlayGeometry}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                <Setter Property="Data" Value="{StaticResource IconPauseGeometry}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                        </Button>
+                        <Button Click="OnNextClicked" Style="{StaticResource MiniSecondaryTransportStyle}" ToolTip="Next">
+                            <Path Data="{StaticResource IconNextGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Right: Utility Rail (Expand + Lyrics Toggle) -->
+                <Grid Grid.Column="2" Margin="8,0,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <Rectangle Grid.Row="0" Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,8,0,10"/>
+                    <Button Grid.Row="0" Click="OnRestoreClicked" Style="{StaticResource MiniUtilityButtonStyle}" VerticalAlignment="Top" ToolTip="Return to Dashboard">
+                        <Path Data="{StaticResource IconExpandGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                    </Button>
 
-                    <!-- Synced 2-Line View -->
-                    <StackPanel Grid.Row="1" VerticalAlignment="Center"
-                                Visibility="{Binding HasSyncedLyrics, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding CurrentLyricLine}"
-                                   FontSize="14.5" FontWeight="Bold"
-                                   Foreground="{DynamicResource TempoTextPrimaryBrush}"
-                                   TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding NextLyricLine}"
-                                   FontSize="12" FontWeight="Medium"
-                                   Foreground="{DynamicResource TempoTextSecondaryBrush}"
-                                   Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-
-                    <!-- Plain Lyrics Fallback -->
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden"
-                                  Visibility="{Binding HasPlainOnlyLyrics, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding Lyrics.Plain}"
-                                   FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}"
-                                   TextWrapping="Wrap" LineHeight="19"/>
-                    </ScrollViewer>
-
-                    <!-- Loading / Empty Placeholder -->
-                    <TextBlock Grid.Row="1" Text="{Binding LyricsPlaceholderText}"
-                               Visibility="{Binding ShowLyricsPlaceholder, Converter={StaticResource BoolToVis}}"
-                               FontSize="12" Foreground="{DynamicResource TempoTextTertiaryBrush}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnLyricsToggle" Grid.Row="1" Click="OnToggleLyricsClicked" Style="{StaticResource MiniUtilityButtonStyle}" VerticalAlignment="Bottom" ToolTip="Show / hide lyrics">
+                        <Path x:Name="IconLyricsPath" Data="{StaticResource IconLyricsGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="16" Height="16" Stretch="Uniform"/>
+                    </Button>
                 </Grid>
             </Grid>
-        </Border>
-    </Grid>
+
+            <!-- Full-Width Smooth Seekbar (interactive when active player supports GSMTC seeking) -->
+            <controls:TempoSeekBar x:Name="MiniSeekBar"
+                                   Grid.Row="1"
+                                   Margin="0,10,0,0"
+                                   Progress="{Binding NowPlayingProgress}"
+                                   CanSeek="{Binding CanSeek}"
+                                   TrackBrush="{DynamicResource MiniTrackBrush}"
+                                   FillBrush="{DynamicResource MiniAccentBrush}"
+                                   ThumbBrush="{DynamicResource TempoTextPrimaryBrush}"
+                                   ToolTip="{Binding SeekTooltipText}"/>
+
+            <!-- Tight, Bold, Top-Aligned 2-Line Lyrics Drawer -->
+            <Grid x:Name="LyricsDrawer" Grid.Row="2" Visibility="Collapsed" Height="104" Margin="0,10,0,0">
+                <!-- Synced 2-Line View -->
+                <StackPanel VerticalAlignment="Top"
+                            Visibility="{Binding HasSyncedLyrics, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding CurrentLyricLine}"
+                               FontSize="18" FontWeight="Bold"
+                               Foreground="{DynamicResource TempoTextPrimaryBrush}"
+                               TextWrapping="Wrap" MaxHeight="52" LineHeight="24"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding NextLyricLine}"
+                               FontSize="13.5" FontWeight="Medium"
+                               Foreground="{DynamicResource TempoTextSecondaryBrush}"
+                               Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+
+                <!-- Plain Lyrics Fallback -->
+                <ScrollViewer VerticalScrollBarVisibility="Hidden"
+                              Visibility="{Binding HasPlainOnlyLyrics, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Lyrics.Plain}"
+                               FontSize="13" Foreground="{DynamicResource TempoTextSecondaryBrush}"
+                               TextWrapping="Wrap" LineHeight="20"/>
+                </ScrollViewer>
+
+                <!-- Loading / Empty Placeholder -->
+                <TextBlock Text="{Binding LyricsPlaceholderText}"
+                           Visibility="{Binding ShowLyricsPlaceholder, Converter={StaticResource BoolToVis}}"
+                           FontSize="13" Foreground="{DynamicResource TempoTextTertiaryBrush}"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

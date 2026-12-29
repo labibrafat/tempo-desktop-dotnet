@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using TempoDesktop.Helpers;
@@ -88,6 +89,10 @@ public partial class MainWindow : FluentWindow
         Loaded += OnWindowLoaded;
         Closing += OnWindowClosing;
         PreviewKeyDown += OnWindowPreviewKeyDown;
+        MainSeekBar.ScrubStarted += p => _viewModel.BeginScrub(p);
+        MainSeekBar.ScrubMoved += p => _viewModel.UpdateScrub(p);
+        MainSeekBar.ScrubCommitted += async p => await _viewModel.CommitScrubAsync(p);
+        MainSeekBar.ScrubCancelled += () => _viewModel.CancelScrub();
     }
 
     private void OnSettingsChanged()
@@ -266,10 +271,33 @@ public partial class MainWindow : FluentWindow
         catch { }
     }
 
+    private void CloseMiniPlayerIfOpen()
+    {
+        if (_miniPlayer != null)
+        {
+            var mp = _miniPlayer;
+            _miniPlayer = null;
+            if (mp.IsLoaded)
+            {
+                mp.Close();
+            }
+        }
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        if (IsVisible)
+        {
+            CloseMiniPlayerIfOpen();
+        }
+    }
+
     public void ShowWindow()
     {
         Dispatcher.BeginInvoke(() =>
         {
+            CloseMiniPlayerIfOpen();
             if (!IsVisible) Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
@@ -342,17 +370,21 @@ public partial class MainWindow : FluentWindow
                         using var ms = new MemoryStream(bytes);
                         bmp.BeginInit();
                         bmp.CacheOption = BitmapCacheOption.OnLoad;
-                        bmp.DecodePixelWidth = 160;
+                        bmp.DecodePixelWidth = 288;
                         bmp.StreamSource = ms;
                         bmp.EndInit();
                         bmp.Freeze();
-                        ImgMainThumb.Source = bmp;
+                        ImgMainThumbBrush.ImageSource = bmp;
+                        MainArtFillBorder.Visibility = Visibility.Visible;
+                        TxtMainArtFallback.Visibility = Visibility.Collapsed;
                         return;
                     }
                 }
                 catch { }
             }
-            ImgMainThumb.Source = null;
+            ImgMainThumbBrush.ImageSource = null;
+            MainArtFillBorder.Visibility = Visibility.Collapsed;
+            TxtMainArtFallback.Visibility = Visibility.Visible;
         });
     }
 

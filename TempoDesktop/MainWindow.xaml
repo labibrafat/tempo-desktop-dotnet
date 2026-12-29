@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:controls="clr-namespace:TempoDesktop.Controls"
         mc:Ignorable="d"
         Title="Tempo Desktop Sync"
         Height="760" Width="1000"
@@ -188,11 +189,15 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Album Art Frame -->
-                                <Border Grid.Column="0" Width="144" Height="144" CornerRadius="16" Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" ClipToBounds="True" Margin="0,0,24,0">
+                                <!-- Album Art Frame (rounded cleanly via ImageBrush) -->
+                                <Border Grid.Column="0" Width="144" Height="144" CornerRadius="16" Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" Margin="0,0,24,0">
                                     <Grid>
-                                        <TextBlock Text="♪" FontSize="48" Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        <Image x:Name="ImgMainThumb" Stretch="UniformToFill"/>
+                                        <TextBlock x:Name="TxtMainArtFallback" Text="♪" FontSize="48" Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Border x:Name="MainArtFillBorder" CornerRadius="15" Visibility="Collapsed">
+                                            <Border.Background>
+                                                <ImageBrush x:Name="ImgMainThumbBrush" Stretch="UniformToFill"/>
+                                            </Border.Background>
+                                        </Border>
                                     </Grid>
                                 </Border>
 
@@ -241,8 +246,13 @@
                                             <TextBlock Text="{Binding NowPlaying.Album, FallbackValue=''}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="260" VerticalAlignment="Center"/>
                                         </StackPanel>
 
-                                        <Button Content="Mini Player ↗" Click="OnLaunchMiniPlayerClicked" HorizontalAlignment="Right"
-                                                Style="{StaticResource TempoGhostButtonStyle}"/>
+                                        <Button Click="OnLaunchMiniPlayerClicked" HorizontalAlignment="Right"
+                                                Style="{StaticResource TempoGhostButtonStyle}" ToolTip="Switch to floating Mini Player">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="{StaticResource IconMiniPlayerGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Mini Player" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
                                     </Grid>
 
                                     <!-- Title & Artist -->
@@ -261,19 +271,43 @@
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
 
-                                        <ProgressBar Grid.Row="0" Value="{Binding NowPlayingProgress, Mode=OneWay}" Maximum="100" Style="{StaticResource TempoProgressBarStyle}"/>
+                                        <controls:TempoSeekBar x:Name="MainSeekBar"
+                                                               Grid.Row="0"
+                                                               Progress="{Binding NowPlayingProgress}"
+                                                               CanSeek="{Binding CanSeek}"
+                                                               TrackBrush="{DynamicResource TempoSurface3Brush}"
+                                                               FillBrush="{DynamicResource TempoAccentBrush}"
+                                                               ThumbBrush="{DynamicResource TempoTextPrimaryBrush}"
+                                                               ToolTip="{Binding SeekTooltipText}"/>
 
-                                        <Grid Grid.Row="1" Margin="0,12,0,0">
+                                        <Grid Grid.Row="1" Margin="0,10,0,0">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding NowPlaying.FormattedElapsed, FallbackValue='0:00'}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="11.5" FontWeight="Medium"/>
+                                                <TextBlock Text="{Binding DisplayElapsedText}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="11.5" FontWeight="Medium"/>
                                                 <TextBlock Text="  /  " Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11"/>
-                                                <TextBlock Text="{Binding NowPlaying.FormattedDuration, FallbackValue='--:--'}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5"/>
+                                                <TextBlock Text="{Binding DisplayDurationText}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5"/>
                                             </StackPanel>
 
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                <Button Content="⏮" Click="OnPrevClicked" Style="{StaticResource TempoIconButtonStyle}" FontSize="11" Margin="0,0,8,0" ToolTip="Previous"/>
-                                                <Button Content="{Binding PlayPauseGlyph}" Click="OnPlayPauseClicked" Style="{StaticResource TempoAccentIconButtonStyle}" Width="40" Height="40" FontSize="13.5" Margin="0,0,8,0" ToolTip="Play / Pause"/>
-                                                <Button Content="⏭" Click="OnNextClicked" Style="{StaticResource TempoIconButtonStyle}" FontSize="11" ToolTip="Next"/>
+                                                <Button Click="OnPrevClicked" Style="{StaticResource TempoIconButtonStyle}" Margin="0,0,8,0" ToolTip="Previous">
+                                                    <Path Data="{StaticResource IconPrevGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                                                </Button>
+                                                <Button Click="OnPlayPauseClicked" Style="{StaticResource TempoAccentIconButtonStyle}" Margin="0,0,8,0" ToolTip="Play / Pause">
+                                                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform">
+                                                        <Path.Style>
+                                                            <Style TargetType="Path">
+                                                                <Setter Property="Data" Value="{StaticResource IconPlayGeometry}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                        <Setter Property="Data" Value="{StaticResource IconPauseGeometry}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Path.Style>
+                                                    </Path>
+                                                </Button>
+                                                <Button Click="OnNextClicked" Style="{StaticResource TempoIconButtonStyle}" ToolTip="Next">
+                                                    <Path Data="{StaticResource IconNextGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="14" Height="14" Stretch="Uniform"/>
+                                                </Button>
                                             </StackPanel>
                                         </Grid>
                                     </Grid>
