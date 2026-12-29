@@ -1,4 +1,8 @@
+using System.IO;
+using System.Windows.Input;
 using TempoDesktop.Helpers;
+using TempoDesktop.Services;
+using TempoDesktop.ViewModels;
 using Xunit;
 
 namespace TempoDesktop.Tests;
@@ -62,5 +66,62 @@ public class HotkeyParserTests
     {
         bool result = HotkeyParser.TryParse(invalidHotkey, out _, out _);
         Assert.False(result);
+    }
+
+    [Fact]
+    public void SettingsViewModel_HotkeyStatus_ReflectsConflictActiveAndInvalid()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tempo_hk_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var configService = new ConfigService(Path.Combine(tempDir, "config.json"));
+            var vm = new SettingsViewModel(configService, isAutostartEnabledProvider: () => false);
+
+            vm.UpdateHotkeyRegistrationStatuses(
+                HotkeyRegisterStatus.ConflictInUse,
+                HotkeyRegisterStatus.Registered,
+                HotkeyRegisterStatus.Failed);
+
+            Assert.Equal("Conflict (in use)", vm.PlayPauseHotkeyStatus);
+            Assert.Equal("Active", vm.NextHotkeyStatus);
+            Assert.Equal("Registration failed", vm.PreviousHotkeyStatus);
+
+            vm.PreviousHotkey = "";
+            Assert.Equal("Disabled", vm.PreviousHotkeyStatus);
+
+            vm.PreviousHotkey = "NotAValidKey";
+            Assert.Equal("Invalid format", vm.PreviousHotkeyStatus);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void TryFormatKeyGesture_FormatsValidCombosAndRejectsPlainTypingKeys()
+    {
+        Assert.True(HotkeyParser.TryFormatKeyGesture(ModifierKeys.Control | ModifierKeys.Alt, Key.P, out string ctrlAltP));
+        Assert.Equal("Control+Alt+P", ctrlAltP);
+
+        Assert.True(HotkeyParser.TryFormatKeyGesture(ModifierKeys.Control | ModifierKeys.Shift, Key.Right, out string ctrlShiftRight));
+        Assert.Equal("Control+Shift+Right", ctrlShiftRight);
+
+        Assert.True(HotkeyParser.TryFormatKeyGesture(ModifierKeys.None, Key.F8, out string f8));
+        Assert.Equal("F8", f8);
+
+        Assert.True(HotkeyParser.TryFormatKeyGesture(ModifierKeys.None, Key.MediaPlayPause, out string mediaPlay));
+        Assert.Equal("MediaPlayPause", mediaPlay);
+
+        Assert.False(HotkeyParser.TryFormatKeyGesture(ModifierKeys.None, Key.P, out _));
+        Assert.False(HotkeyParser.TryFormatKeyGesture(ModifierKeys.Control, Key.LeftCtrl, out _));
+    }
+
+    [Fact]
+    public void FormatDisplay_FormatsCleanKeycapLabels()
+    {
+        Assert.Equal("Ctrl + Alt + Right", HotkeyParser.FormatDisplay("Control+Alt+Right"));
+        Assert.Equal("Not set", HotkeyParser.FormatDisplay(""));
     }
 }

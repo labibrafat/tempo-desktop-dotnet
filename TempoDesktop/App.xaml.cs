@@ -1,23 +1,62 @@
 ﻿using System.IO;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace TempoDesktop;
 
 public partial class App : System.Windows.Application
 {
-    private static Mutex? _mutex;
     private const string MutexName = "TempoDesktopSync_User_Mutex";
+    private const string ActivateEventName = "TempoDesktopSync_Activate_Event";
+    private const long MaxLogBytes = 512 * 1024; // 512 KB
 
-    private static void LogStartup(string msg)
+    private static readonly object LogLock = new();
+    private static Mutex? _mutex;
+    private static EventWaitHandle? _activateEvent;
+    private RegisteredWaitHandle? _activateWaitHandle;
+    private volatile bool _isExiting;
+
+    internal static void AppendCappedLog(string fileName, string line)
     {
         try
         {
-            string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
-            Directory.CreateDirectory(logDir);
-            File.AppendAllText(Path.Combine(logDir, "startup.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
+            lock (LogLock)
+            {
+                string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
+                Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, fileName);
+
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > MaxLogBytes)
+                {
+                    string oldPath = logPath + ".old";
+                    File.Move(logPath, oldPath, overwrite: true);
+                }
+
+                File.AppendAllText(logPath, line);
+            }
         }
         catch { }
+    }
+
+    internal static bool IsFatalException(Exception? ex)
+    {
+        while (ex != null)
+        {
+            if (ex is OutOfMemoryException or StackOverflowException or AccessViolationException or ThreadAbortException)
+                return true;
+            ex = ex.InnerException;
+        }
+        return false;
+    }
+
+    private static void LogStartup(string msg) =>
+        AppendCappedLog("startup.log", $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}\n");
+
+    internal static void LogCrash(string category, Exception? ex)
+    {
+        if (ex == null) return;
+        AppendCappedLog("crash.log", $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{category}] {ex}\n\n");
     }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -37,33 +76,65 @@ public partial class App : System.Windows.Application
         {
             LogStartup($"Dispatcher exception: {args.Exception}");
             LogCrash("Dispatcher", args.Exception);
-            args.Handled = true;
+            args.Handled = !IsFatalException(args.Exception);
         };
 
         try
         {
-            LogStartup("Acquiring mutex");
             _mutex = new Mutex(true, MutexName, out bool createdNew);
-            LogStartup($"Mutex acquired: createdNew={createdNew}");
             if (!createdNew)
             {
-                LogStartup("Mutex already owned; shutting down");
-                System.Windows.MessageBox.Show(
-                    "Tempo Desktop Sync is already running. Check your system tray near the clock.",
-                    "Tempo Desktop",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                // Signal the already-running instance to show its window, then exit silently
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting(ActivateEventName);
+                    existingEvent.Set();
+                }
+                catch { }
 
                 Shutdown();
                 return;
             }
 
-            LogStartup("Creating MainWindow");
+            _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+            bool startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
-            LogStartup("Showing MainWindow");
-            mainWindow.Show();
-            LogStartup("MainWindow.Show completed");
+
+            // Listen for Windows logoff/shutdown so we flush pending plays cleanly
+            SessionEnding += (s, args) =>
+            {
+                mainWindow.AllowClose = true;
+                mainWindow.Close();
+            };
+
+            // Register a non-blocking wait handle to bring the window to front if user relaunches the app
+            _activateWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                _activateEvent,
+                (_, timedOut) =>
+                {
+                    if (!timedOut && !_isExiting)
+                    {
+                        Dispatcher.BeginInvoke(() => mainWindow.ShowWindow());
+                    }
+                },
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+
+            if (startMinimized)
+            {
+                LogStartup("Starting minimized to system tray");
+                new WindowInteropHelper(mainWindow).EnsureHandle();
+                _ = mainWindow.StartBackgroundServicesAsync();
+            }
+            else
+            {
+                LogStartup("Showing MainWindow");
+                mainWindow.Show();
+                LogStartup("MainWindow.Show completed");
+            }
         }
         catch (Exception ex)
         {
@@ -74,23 +145,14 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private static void LogCrash(string category, Exception? ex)
-    {
-        if (ex == null) return;
-        try
-        {
-            string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
-            Directory.CreateDirectory(logDir);
-            string logFile = Path.Combine(logDir, "crash.log");
-            File.AppendAllText(logFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{category}] {ex}\n\n");
-        }
-        catch { }
-    }
-
     protected override void OnExit(ExitEventArgs e)
     {
         try
         {
+            _isExiting = true;
+            _activateWaitHandle?.Unregister(null);
+            _activateWaitHandle = null;
+            _activateEvent?.Dispose();
             _mutex?.ReleaseMutex();
             _mutex?.Dispose();
         }

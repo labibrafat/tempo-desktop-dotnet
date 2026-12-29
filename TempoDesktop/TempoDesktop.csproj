@@ -11,18 +11,24 @@
     <ApplicationIcon Condition="Exists('Assets\tempo_icon.ico')">Assets\tempo_icon.ico</ApplicationIcon>
     <AssemblyName>TempoDesktop</AssemblyName>
     <RootNamespace>TempoDesktop</RootNamespace>
+    <Version>2.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="WPF-UI" Version="3.0.5" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.2" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.23" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
-    <PackageReference Include="NAudio.Wasapi" Version="22.0.0" />
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Assets\**">
+    <InternalsVisibleTo Include="TempoDesktop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <None Remove="Assets\Fonts\*.ttf" />
+    <None Update="Assets\*.ico;Assets\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

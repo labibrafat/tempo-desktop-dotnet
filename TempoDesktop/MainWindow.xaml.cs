@@ -1,7 +1,11 @@
-﻿using System.IO;
+﻿using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
-using Microsoft.Win32;
+using TempoDesktop.Helpers;
 using Application = System.Windows.Application;
 using MessageBox = System.Windows.MessageBox;
 using MessageBoxButton = System.Windows.MessageBoxButton;
@@ -19,12 +23,10 @@ public partial class MainWindow : FluentWindow
     private readonly ConfigService _configService;
     private readonly DatabaseService _databaseService;
     private readonly MusicGuardService _musicGuardService;
-    private readonly AudioRecognizerService _audioRecognizerService;
     private readonly MediaListenerService _mediaListener;
     private readonly PhoneDiscoveryService _discoveryService;
     private readonly SyncClientService _syncClient;
     private readonly PairingService _pairingService;
-    private readonly PhoneWebSocketService _webSocketService;
     private readonly DiscordRpcService _discordRpc;
     private readonly LyricsService _lyricsService;
     private readonly TelemetryService _telemetryService;
@@ -33,9 +35,17 @@ public partial class MainWindow : FluentWindow
 
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private MiniPlayerWindow? _miniPlayer;
-    private SettingsWindow? _settingsWindow;
     private HotkeyManager? _hotkeyManager;
     private System.Threading.Timer? _backgroundSyncTimer;
+    private System.Threading.Timer? _batteryRefreshTimer;
+
+    private string? _lastThumbnailData;
+    private bool _servicesStarted;
+    private bool _shownTrayBalloon;
+    private volatile bool _isClosing;
+    private int _batteryRefreshInFlight;
+
+    public bool AllowClose { get; set; }
 
     public MainWindow()
     {
@@ -43,13 +53,12 @@ public partial class MainWindow : FluentWindow
 
         // Initialize Services
         _configService = new ConfigService();
+        ThemeService.ApplyTheme(_configService.Config.Theme, _configService.Config.Accent);
         _databaseService = new DatabaseService();
         _musicGuardService = new MusicGuardService();
-        _audioRecognizerService = new AudioRecognizerService();
         _discoveryService = new PhoneDiscoveryService();
         _syncClient = new SyncClientService(_configService, _databaseService, _discoveryService);
         _pairingService = new PairingService(_configService);
-        _webSocketService = new PhoneWebSocketService(_configService);
         _discordRpc = new DiscordRpcService(_configService);
         _lyricsService = new LyricsService();
         _telemetryService = new TelemetryService(_configService);
@@ -57,53 +66,71 @@ public partial class MainWindow : FluentWindow
         _mediaListener = new MediaListenerService(
             _configService,
             _databaseService,
-            _musicGuardService,
-            _audioRecognizerService);
+            _musicGuardService);
 
         _settingsViewModel = new SettingsViewModel(_configService, _mediaListener.SessionManager, _telemetryService);
-        _settingsViewModel.SettingsChanged += () =>
-        {
-            Dispatcher.Invoke(() =>
-            {
-                RegisterGlobalHotkeys();
-                _mediaListener.RefreshActiveSession();
-            });
-        };
+        _settingsViewModel.SettingsChanged += OnSettingsChanged;
 
-        // Initialize ViewModel
         _viewModel = new MainViewModel(
             _configService,
             _databaseService,
             _mediaListener,
             _syncClient,
             _pairingService,
-            _webSocketService,
             _discordRpc,
-            _lyricsService);
+            _lyricsService,
+            _settingsViewModel);
 
         DataContext = _viewModel;
 
-        _viewModel.PropertyChanged += (s, e) =>
-        {
-            if (e.PropertyName == nameof(MainViewModel.NowPlaying))
-            {
-                UpdateMainThumbnail();
-            }
-        };
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         Loaded += OnWindowLoaded;
         Closing += OnWindowClosing;
+        PreviewKeyDown += OnWindowPreviewKeyDown;
+    }
+
+    private void OnSettingsChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            RegisterGlobalHotkeys();
+            _mediaListener.RefreshActiveSession();
+            _discordRpc.UpdatePresence(_viewModel.NowPlaying);
+            UpdateSyncTimerPeriod();
+        });
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.NowPlaying))
+        {
+            UpdateMainThumbnail();
+            UpdateTrayTooltip();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.SyncStatus))
+        {
+            UpdateTrayTooltip();
+        }
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
+        await StartBackgroundServicesAsync();
+    }
+
+    public async Task StartBackgroundServicesAsync()
+    {
+        if (_servicesStarted) return;
+        _servicesStarted = true;
+
         try
         {
             SetupTrayIcon();
 
             try
             {
-                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
                 _hotkeyManager = new HotkeyManager(hwnd);
                 RegisterGlobalHotkeys();
             }
@@ -115,25 +142,25 @@ public partial class MainWindow : FluentWindow
             _telemetryService.TrackEvent("AppStart", new { paired = _configService.Config.IsPaired });
 
             try { await _mediaListener.StartAsync(); } catch (Exception ex) { LogError("MediaListener", ex); }
-            try { _webSocketService.Start(); } catch (Exception ex) { LogError("WebSocket", ex); }
             try { _discordRpc.Initialize(); } catch (Exception ex) { LogError("DiscordRPC", ex); }
 
-            if (!_configService.Config.IsPaired)
-            {
-                try { _pairingService.StartPairingListener(); } catch (Exception ex) { LogError("PairingListener", ex); }
-            }
-
+            // Background sync timer
+            int syncMs = Math.Max(5000, _configService.GetSnapshot().SyncIntervalSeconds * 1000);
             _backgroundSyncTimer = new System.Threading.Timer(async _ =>
             {
+                if (_isClosing) return;
                 try
                 {
-                    if (_configService.Config.IsPaired)
+                    if (_configService.GetSnapshot().IsPaired)
                     {
                         var (p, _, _) = _databaseService.GetQueueCounts();
-                        if (p > 0)
+                        if (p > 0 && !_isClosing)
                         {
-                            await _syncClient.SyncBatchAsync();
-                            Dispatcher.Invoke(() => _viewModel.RefreshData());
+                            await _syncClient.SyncBatchAsync(ignoreBackoff: false, bypassSettleWindow: false);
+                            if (!_isClosing)
+                            {
+                                _ = Dispatcher.BeginInvoke(() => _viewModel.RefreshData());
+                            }
                         }
                     }
                 }
@@ -141,68 +168,72 @@ public partial class MainWindow : FluentWindow
                 {
                     LogError("SyncTimer", ex);
                 }
-            }, null, 5000, Math.Max(5000, _configService.Config.SyncIntervalSeconds * 1000));
+            }, null, 5000, syncMs);
 
-            if (_configService.Config.IsPaired)
+            // Periodic battery refresh every 2 minutes
+            _batteryRefreshTimer = new System.Threading.Timer(async _ =>
             {
-                _ = Task.Run(async () =>
+                if (_isClosing) return;
+                if (Interlocked.Exchange(ref _batteryRefreshInFlight, 1) != 0) return;
+                try
                 {
-                    try
+                    if (_configService.GetSnapshot().IsPaired)
                     {
-                        int bat = await _syncClient.GetBatteryInfoAsync();
-                        Dispatcher.Invoke(() => _viewModel.PhoneBattery = bat);
+                        await _viewModel.RefreshBatteryAsync();
                     }
-                    catch (Exception ex)
-                    {
-                        LogError("BatteryProbe", ex);
-                    }
-                });
-            }
+                }
+                catch (Exception ex)
+                {
+                    LogError("BatteryTimer", ex);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _batteryRefreshInFlight, 0);
+                }
+            }, null, 1500, 120_000);
         }
         catch (Exception ex)
         {
-            LogError("OnWindowLoaded", ex);
+            LogError("StartBackgroundServices", ex);
         }
     }
 
-    private static void LogError(string context, Exception ex)
+    private void UpdateSyncTimerPeriod()
     {
-        try
-        {
-            string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
-            Directory.CreateDirectory(logDir);
-            string logFile = Path.Combine(logDir, "crash.log");
-            File.AppendAllText(logFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{context}] {ex}\n\n");
-        }
-        catch { }
+        if (_backgroundSyncTimer == null) return;
+        int syncMs = Math.Max(5000, _configService.Config.SyncIntervalSeconds * 1000);
+        _backgroundSyncTimer.Change(syncMs, syncMs);
     }
+
+    private static void LogError(string context, Exception ex) => App.LogCrash(context, ex);
 
     private void SetupTrayIcon()
     {
         _trayIcon = new System.Windows.Forms.NotifyIcon();
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "tempo_icon.ico");
-        if (File.Exists(iconPath))
-        {
-            _trayIcon.Icon = new System.Drawing.Icon(iconPath);
-        }
-        else
-        {
-            _trayIcon.Icon = System.Drawing.SystemIcons.Application;
-        }
+        _trayIcon.Icon = File.Exists(iconPath)
+            ? new System.Drawing.Icon(iconPath)
+            : System.Drawing.SystemIcons.Application;
 
         _trayIcon.Text = "Tempo Desktop Sync";
         _trayIcon.Visible = true;
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Open Dashboard", null, (s, e) => ShowWindow());
-        menu.Items.Add("Settings...", null, (s, e) => Dispatcher.Invoke(LaunchSettings));
-        menu.Items.Add("Mini Player", null, (s, e) => Dispatcher.Invoke(LaunchMiniPlayer));
-        menu.Items.Add("Sync Now", null, async (s, e) => await _viewModel.TriggerSyncAsync());
+        menu.Items.Add("Settings...", null, (s, e) => OpenSettingsTab());
+        menu.Items.Add("Mini Player", null, (s, e) => Dispatcher.BeginInvoke(LaunchMiniPlayer));
+        menu.Items.Add("Sync Now", null, async (s, e) => await _viewModel.TriggerSyncAsync(ignoreBackoff: true, bypassSettleWindow: true));
         menu.Items.Add("-");
         menu.Items.Add("Exit", null, (s, e) =>
         {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
+            AllowClose = true;
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            Close();
             Application.Current.Shutdown();
         });
 
@@ -210,30 +241,96 @@ public partial class MainWindow : FluentWindow
         _trayIcon.DoubleClick += (s, e) => ShowWindow();
     }
 
-    private void ShowWindow()
+    private void UpdateTrayTooltip()
     {
-        Dispatcher.Invoke(() =>
+        if (_trayIcon == null) return;
+        try
         {
-            Show();
-            WindowState = WindowState.Normal;
+            string text;
+            var np = _viewModel.NowPlaying;
+            if (np != null && !string.IsNullOrEmpty(np.Title))
+            {
+                text = $"Tempo: {np.Title} — {np.Artist}";
+            }
+            else
+            {
+                text = $"Tempo Desktop ({_viewModel.SyncStatus})";
+            }
+
+            // NotifyIcon.Text limit is 63 characters on Windows
+            if (text.Length > 63)
+                text = text[..60] + "...";
+
+            _trayIcon.Text = text;
+        }
+        catch { }
+    }
+
+    public void ShowWindow()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
+            Topmost = true;
+            Topmost = false;
+            Focus();
         });
     }
 
-    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void OpenSettingsTab()
     {
+        Dispatcher.BeginInvoke(() =>
+        {
+            ShowWindow();
+            MainTabs.SelectedIndex = 4; // Settings tab
+        });
+    }
+
+    private void OnMainTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, MainTabs))
+        {
+            bool onLyricsTab = MainTabs.SelectedIndex == 3;
+            bool onSettingsTab = MainTabs.SelectedIndex == 4;
+            _viewModel.SetLyricsDemand(onLyricsTab || (_miniPlayer?.IsLoaded == true));
+
+            if (!onSettingsTab && _settingsViewModel.RecordingHotkeyTarget != null)
+            {
+                _settingsViewModel.CancelRecordingHotkey();
+                RegisterGlobalHotkeys();
+            }
+        }
+    }
+
+    private void OnWindowClosing(object? sender, CancelEventArgs e)
+    {
+        if (AllowClose)
+            return;
+
         // Minimize to system tray instead of exiting
         e.Cancel = true;
         Hide();
-        _trayIcon?.ShowBalloonTip(1500, "Tempo Desktop", "Running in background in system tray", System.Windows.Forms.ToolTipIcon.Info);
+
+        if (!_shownTrayBalloon)
+        {
+            _shownTrayBalloon = true;
+            _trayIcon?.ShowBalloonTip(1500, "Tempo Desktop Sync", "Still running in your system tray.", System.Windows.Forms.ToolTipIcon.Info);
+        }
     }
 
     private void UpdateMainThumbnail()
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
             string? thumb = _viewModel.NowPlaying?.Thumbnail;
-            if (!string.IsNullOrEmpty(thumb) && thumb.StartsWith("data:image"))
+            if (string.Equals(thumb, _lastThumbnailData, StringComparison.Ordinal))
+                return;
+
+            _lastThumbnailData = thumb;
+
+            if (!string.IsNullOrEmpty(thumb) && thumb.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
@@ -245,6 +342,7 @@ public partial class MainWindow : FluentWindow
                         using var ms = new MemoryStream(bytes);
                         bmp.BeginInit();
                         bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.DecodePixelWidth = 160;
                         bmp.StreamSource = ms;
                         bmp.EndInit();
                         bmp.Freeze();
@@ -258,7 +356,8 @@ public partial class MainWindow : FluentWindow
         });
     }
 
-    private async void OnSyncNowClicked(object sender, RoutedEventArgs e) => await _viewModel.TriggerSyncAsync();
+    private async void OnSyncNowClicked(object sender, RoutedEventArgs e) =>
+        await _viewModel.TriggerSyncAsync(ignoreBackoff: true, bypassSettleWindow: true);
 
     private void OnPairPhoneClicked(object sender, RoutedEventArgs e)
     {
@@ -267,7 +366,8 @@ public partial class MainWindow : FluentWindow
         _viewModel.RefreshData();
         if (_configService.Config.IsPaired)
         {
-            _ = _viewModel.TriggerSyncAsync();
+            _ = _viewModel.TriggerSyncAsync(ignoreBackoff: true);
+            _ = _viewModel.RefreshBatteryAsync();
         }
     }
 
@@ -289,21 +389,20 @@ public partial class MainWindow : FluentWindow
                 c.AuthToken = "";
                 c.PhoneDeviceName = "";
             });
+            _viewModel.PhoneBattery = -1;
+            _viewModel.SyncStatus = "Not paired";
             _viewModel.RefreshData();
-            _pairingService.StartPairingListener();
         }
     }
 
-    private void OnLaunchMiniPlayerClicked(object sender, RoutedEventArgs e)
-    {
-        LaunchMiniPlayer();
-    }
+    private void OnLaunchMiniPlayerClicked(object sender, RoutedEventArgs e) => LaunchMiniPlayer();
 
     private void LaunchMiniPlayer()
     {
         if (_miniPlayer == null || !_miniPlayer.IsLoaded)
         {
             _miniPlayer = new MiniPlayerWindow(_viewModel, () => ShowWindow());
+            _miniPlayer.Closed += (s, e) => _miniPlayer = null;
             _miniPlayer.Show();
             Hide();
         }
@@ -318,6 +417,9 @@ public partial class MainWindow : FluentWindow
     private async void OnPrevClicked(object sender, RoutedEventArgs e) => await _viewModel.PreviousTrackAsync();
 
     private void OnRefreshClicked(object sender, RoutedEventArgs e) => _viewModel.RefreshData();
+    private void OnRefreshSessionsClicked(object sender, RoutedEventArgs e) => _settingsViewModel.RefreshAvailableSessions();
+
+    private async void OnRetryFailedClicked(object sender, RoutedEventArgs e) => await _viewModel.RetryFailedPlaysAsync();
 
     private void OnDeletePlayClicked(object sender, RoutedEventArgs e)
     {
@@ -329,8 +431,8 @@ public partial class MainWindow : FluentWindow
 
     private void OnClearHistoryClicked(object sender, RoutedEventArgs e)
     {
-        var result = System.Windows.MessageBox.Show(
-            "Are you sure you want to delete all recorded plays from local database?",
+        var result = MessageBox.Show(
+            "Are you sure you want to delete all recorded plays from the local database?",
             "Clear History",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -353,7 +455,7 @@ public partial class MainWindow : FluentWindow
         if (dlg.ShowDialog() == true)
         {
             int count = _viewModel.ExportCsv(dlg.FileName);
-            System.Windows.MessageBox.Show($"Successfully exported {count} plays to {dlg.FileName}", "Export CSV", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"Successfully exported {count} plays to {dlg.FileName}", "Export CSV", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -369,41 +471,118 @@ public partial class MainWindow : FluentWindow
         if (dlg.ShowDialog() == true)
         {
             int count = _viewModel.ExportJson(dlg.FileName);
-            System.Windows.MessageBox.Show($"Successfully exported {count} plays to {dlg.FileName}", "Export JSON", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"Successfully exported {count} plays to {dlg.FileName}", "Export JSON", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
-    private void OnSettingChanged(object sender, RoutedEventArgs e)
+    private void OnResetHotkeysClicked(object sender, RoutedEventArgs e)
     {
-        _viewModel.SaveConfig();
-        RegisterGlobalHotkeys();
-        _mediaListener.RefreshActiveSession();
+        _settingsViewModel.CancelRecordingHotkey();
+        _settingsViewModel.ResetHotkeysToDefault();
     }
 
-    private void OnOpenSettingsWindowClicked(object sender, RoutedEventArgs e)
+    private void OnSaveDesktopNameClicked(object sender, RoutedEventArgs e)
     {
-        LaunchSettings();
+        _settingsViewModel.SaveDesktopName();
+        Keyboard.ClearFocus();
     }
 
-    private void OnPreferredSessionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void OnDesktopNameKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        _viewModel.SaveConfig();
-        _mediaListener.RefreshActiveSession();
-    }
-
-    private void LaunchSettings()
-    {
-        if (_settingsWindow == null || !_settingsWindow.IsLoaded)
+        if (e.Key == Key.Enter)
         {
-            _settingsViewModel.RefreshAvailableSessions();
-            _settingsWindow = new SettingsWindow(_settingsViewModel);
-            _settingsWindow.Owner = this;
-            _settingsWindow.Closed += (s, e) => _settingsWindow = null;
-            _settingsWindow.Show();
+            _settingsViewModel.SaveDesktopName();
+            e.Handled = true;
+            Keyboard.ClearFocus();
         }
-        else
+    }
+
+    private void OnRecordHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement elem || elem.Tag is not string target)
+            return;
+
+        if (_settingsViewModel.RecordingHotkeyTarget == target)
         {
-            _settingsWindow.Activate();
+            _settingsViewModel.CancelRecordingHotkey();
+            RegisterGlobalHotkeys();
+            return;
+        }
+
+        _hotkeyManager?.UnregisterAll();
+        _settingsViewModel.BeginRecordingHotkey(target);
+    }
+
+    private void OnClearHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement elem || elem.Tag is not string target)
+            return;
+
+        _settingsViewModel.ApplyRecordedHotkey(target, "");
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (_settingsViewModel.RecordingHotkeyTarget is not string target)
+            return;
+
+        e.Handled = true;
+        Key actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (actualKey == Key.Escape)
+        {
+            _settingsViewModel.CancelRecordingHotkey();
+            RegisterGlobalHotkeys();
+            return;
+        }
+
+        if ((actualKey is Key.Back or Key.Delete) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            _settingsViewModel.ApplyRecordedHotkey(target, "");
+            return;
+        }
+
+        if (HotkeyParser.TryFormatKeyGesture(Keyboard.Modifiers, actualKey, out string formatted))
+        {
+            _settingsViewModel.ApplyRecordedHotkey(target, formatted);
+        }
+    }
+
+    private void OnThemeOptionClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement elem && elem.Tag is string themeKey)
+        {
+            _settingsViewModel.Theme = themeKey;
+        }
+    }
+
+    private void OnAccentOptionClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement elem && elem.Tag is string accentKey)
+        {
+            _settingsViewModel.Accent = accentKey;
+        }
+    }
+
+    private void OnOpenCrashLogClicked(object sender, RoutedEventArgs e) => OpenAppDataLog("crash.log", $"[Tempo Desktop Crash Log - Created {DateTime.Now}]\n");
+    private void OnOpenTelemetryLogClicked(object sender, RoutedEventArgs e) => OpenAppDataLog("telemetry.jsonl", "# Tempo Desktop Telemetry Log\n");
+
+    private static void OpenAppDataLog(string fileName, string header)
+    {
+        try
+        {
+            string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
+            Directory.CreateDirectory(appData);
+            string logPath = Path.Combine(appData, fileName);
+            if (!File.Exists(logPath))
+            {
+                File.WriteAllText(logPath, header);
+            }
+            Process.Start(new ProcessStartInfo { FileName = logPath, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not open {fileName}: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -416,44 +595,47 @@ public partial class MainWindow : FluentWindow
         string next = _configService.Config.NextHotkey;
         string prev = _configService.Config.PreviousHotkey;
 
-        if (!string.IsNullOrWhiteSpace(playPause))
+        HotkeyRegisterStatus playPauseStatus = _hotkeyManager.RegisterWithStatus(playPause, () =>
         {
-            _hotkeyManager.Register(playPause, () =>
-            {
-                _ = _mediaListener.TryTogglePlayPauseAsync();
-                _telemetryService.TrackHotkey("PlayPause");
-            });
-        }
+            _ = _mediaListener.TryTogglePlayPauseAsync();
+            _telemetryService.TrackHotkey("PlayPause");
+        });
 
-        if (!string.IsNullOrWhiteSpace(next))
+        HotkeyRegisterStatus nextStatus = _hotkeyManager.RegisterWithStatus(next, () =>
         {
-            _hotkeyManager.Register(next, () =>
-            {
-                _ = _mediaListener.TrySkipNextAsync();
-                _telemetryService.TrackHotkey("Next");
-            });
-        }
+            _ = _mediaListener.TrySkipNextAsync();
+            _telemetryService.TrackHotkey("Next");
+        });
 
-        if (!string.IsNullOrWhiteSpace(prev))
+        HotkeyRegisterStatus prevStatus = _hotkeyManager.RegisterWithStatus(prev, () =>
         {
-            _hotkeyManager.Register(prev, () =>
-            {
-                _ = _mediaListener.TrySkipPreviousAsync();
-                _telemetryService.TrackHotkey("Previous");
-            });
-        }
+            _ = _mediaListener.TrySkipPreviousAsync();
+            _telemetryService.TrackHotkey("Previous");
+        });
+
+        _settingsViewModel.UpdateHotkeyRegistrationStatuses(playPauseStatus, nextStatus, prevStatus);
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        _hotkeyManager?.Dispose();
-        _telemetryService?.Dispose();
-        _trayIcon?.Dispose();
+        _isClosing = true;
         _backgroundSyncTimer?.Dispose();
+        _backgroundSyncTimer = null;
+        _batteryRefreshTimer?.Dispose();
+        _batteryRefreshTimer = null;
+
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _settingsViewModel.SettingsChanged -= OnSettingsChanged;
+        _miniPlayer?.Close();
+        _hotkeyManager?.Dispose();
+        _telemetryService.Dispose();
+        _trayIcon?.Dispose();
+        _pairingService.Dispose();
         _mediaListener.Dispose();
-        _webSocketService.Dispose();
+        _syncClient.Dispose();
+        _musicGuardService.Dispose();
+        _lyricsService.Dispose();
         _discordRpc.Dispose();
-        _audioRecognizerService.Dispose();
         base.OnClosed(e);
     }
 }

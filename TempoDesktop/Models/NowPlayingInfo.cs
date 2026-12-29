@@ -22,6 +22,9 @@ public class NowPlayingInfo
     [JsonPropertyName("listened_ms")]
     public long ListenedMs { get; set; }
 
+    [JsonPropertyName("position_ms")]
+    public long PositionMs { get; set; }
+
     [JsonPropertyName("is_playing")]
     public bool IsPlaying { get; set; }
 
@@ -32,11 +35,14 @@ public class NowPlayingInfo
     public string? Thumbnail { get; set; }
 
     [JsonIgnore]
-    public double ProgressPercent => DurationMs > 0 ? Math.Min(100.0, (double)ListenedMs / DurationMs * 100.0) : 0;
+    public long DisplayPositionMs => PositionMs > 0 ? PositionMs : ListenedMs;
+
+    [JsonIgnore]
+    public double ProgressPercent => DurationMs > 0 ? Math.Min(100.0, (double)DisplayPositionMs / DurationMs * 100.0) : 0;
 
     [JsonIgnore]
     public string FormattedDuration => DurationMs > 0 ? TimeSpan.FromMilliseconds(DurationMs).ToString(@"m\:ss") : "--:--";
 
     [JsonIgnore]
-    public string FormattedElapsed => TimeSpan.FromMilliseconds(ListenedMs).ToString(@"m\:ss");
+    public string FormattedElapsed => TimeSpan.FromMilliseconds(DisplayPositionMs).ToString(@"m\:ss");
 }

@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using Application = System.Windows.Application;
 using TempoDesktop.Models;
 using TempoDesktop.Services;
@@ -15,7 +14,6 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly MediaListenerService _mediaListener;
     private readonly SyncClientService _syncClient;
     private readonly PairingService _pairingService;
-    private readonly PhoneWebSocketService _webSocketService;
     private readonly DiscordRpcService _discordRpc;
     private readonly LyricsService _lyricsService;
 
@@ -23,18 +21,24 @@ public class MainViewModel : INotifyPropertyChanged
     private DetailedStats _detailedStats = new();
     private LyricsResult? _lyrics;
     private string _currentLyricLine = "";
+    private string _nextLyricLine = "";
+    private bool _isLoadingLyrics;
     private string _syncStatus = "Ready";
+    private string? _lastLyricsTrackKey;
+    private bool _lyricsDemandActive;
+    private bool _isSyncing;
     private int _pendingCount;
     private int _syncedCount;
     private int _failedCount;
     private int _phoneBattery = -1;
-    private bool _isMiniPlayerMode;
+    private bool _phoneBatteryCritical;
+    private bool _phoneBatteryLow;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public SettingsViewModel Settings { get; }
     public ObservableCollection<PlayEntry> RecentPlays { get; } = new();
     public ObservableCollection<DailyScrobbleStat> DailyHistory { get; } = new();
-    public ObservableCollection<string> AvailableSessions { get; } = new() { "Auto", "Spotify", "Chrome", "Edge", "Firefox" };
 
     public AppConfig Config => _configService.Config;
 
@@ -51,14 +55,23 @@ public class MainViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(NowPlayingTitle));
                 OnPropertyChanged(nameof(NowPlayingArtist));
                 OnPropertyChanged(nameof(NowPlayingProgress));
+                OnPropertyChanged(nameof(PlayPauseGlyph));
+                OnPropertyChanged(nameof(TrackingBadgeText));
+                OnPropertyChanged(nameof(IsCurrentQualified));
+                OnPropertyChanged(nameof(LyricsPlaceholderText));
             }
         }
     }
 
     public bool HasNowPlaying => _nowPlaying != null && !string.IsNullOrEmpty(_nowPlaying.Title);
     public string NowPlayingTitle => _nowPlaying?.Title ?? "Nothing Playing";
-    public string NowPlayingArtist => _nowPlaying?.Artist ?? "No active media detected";
+    public string NowPlayingArtist => _nowPlaying?.Artist ?? "Play music in Spotify, Mornye, Media Player, or a browser";
     public double NowPlayingProgress => _nowPlaying?.ProgressPercent ?? 0.0;
+    public string PlayPauseGlyph => _nowPlaying?.IsPlaying == true ? "⏸" : "▶";
+    public bool IsCurrentQualified => _nowPlaying?.IsLogged == true;
+    public string TrackingBadgeText => !HasNowPlaying
+        ? "Idle"
+        : _nowPlaying!.IsLogged ? "Qualified ✓" : (_nowPlaying.IsPlaying ? "Tracking..." : "Paused");
 
     public DetailedStats Stats
     {
@@ -69,15 +82,54 @@ public class MainViewModel : INotifyPropertyChanged
     public LyricsResult? Lyrics
     {
         get => _lyrics;
-        set { _lyrics = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasLyrics)); }
+        set
+        {
+            _lyrics = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasLyrics));
+            OnPropertyChanged(nameof(HasSyncedLyrics));
+            OnPropertyChanged(nameof(HasPlainOnlyLyrics));
+            OnPropertyChanged(nameof(ShowLyricsPlaceholder));
+            OnPropertyChanged(nameof(LyricsPlaceholderText));
+        }
     }
 
     public bool HasLyrics => _lyrics != null && _lyrics.Found;
+    public bool HasSyncedLyrics => _lyrics != null && _lyrics.Synced.Count > 0;
+    public bool HasPlainOnlyLyrics => _lyrics != null && _lyrics.Found && _lyrics.Synced.Count == 0 && !string.IsNullOrWhiteSpace(_lyrics.Plain);
+    public bool ShowLyricsPlaceholder => !HasSyncedLyrics && !HasPlainOnlyLyrics;
+
+    public bool IsLoadingLyrics
+    {
+        get => _isLoadingLyrics;
+        private set
+        {
+            if (_isLoadingLyrics != value)
+            {
+                _isLoadingLyrics = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(LyricsPlaceholderText));
+                OnPropertyChanged(nameof(ShowLyricsPlaceholder));
+            }
+        }
+    }
+
+    public string LyricsPlaceholderText =>
+        !HasNowPlaying ? "Nothing playing" :
+        _isLoadingLyrics ? "Loading lyrics…" :
+        _lyrics?.Instrumental == true ? "Instrumental" :
+        "No lyrics available";
 
     public string CurrentLyricLine
     {
         get => _currentLyricLine;
         set { _currentLyricLine = value; OnPropertyChanged(); }
+    }
+
+    public string NextLyricLine
+    {
+        get => _nextLyricLine;
+        set { _nextLyricLine = value; OnPropertyChanged(); }
     }
 
     public string SyncStatus
@@ -86,11 +138,39 @@ public class MainViewModel : INotifyPropertyChanged
         set { _syncStatus = value; OnPropertyChanged(); }
     }
 
+    public bool IsSyncing
+    {
+        get => _isSyncing;
+        set
+        {
+            if (_isSyncing != value)
+            {
+                _isSyncing = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SyncButtonText));
+                OnPropertyChanged(nameof(CanSyncNow));
+            }
+        }
+    }
+
+    public string SyncButtonText => _isSyncing ? "Syncing..." : "Sync Now";
+    public bool CanSyncNow => !_isSyncing && IsPaired;
+
     public int PendingCount
     {
         get => _pendingCount;
-        set { _pendingCount = value; OnPropertyChanged(); }
+        set
+        {
+            if (_pendingCount != value)
+            {
+                _pendingCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasPendingPlays));
+            }
+        }
     }
+
+    public bool HasPendingPlays => _pendingCount > 0;
 
     public int SyncedCount
     {
@@ -101,25 +181,66 @@ public class MainViewModel : INotifyPropertyChanged
     public int FailedCount
     {
         get => _failedCount;
-        set { _failedCount = value; OnPropertyChanged(); }
+        set
+        {
+            if (_failedCount != value)
+            {
+                _failedCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasFailedPlays));
+            }
+        }
     }
+
+    public bool HasFailedPlays => _failedCount > 0;
+    public bool HasRecentPlays => RecentPlays.Count > 0;
 
     public int PhoneBattery
     {
         get => _phoneBattery;
-        set { _phoneBattery = value; OnPropertyChanged(); OnPropertyChanged(nameof(BatteryText)); }
+        set
+        {
+            _phoneBattery = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(BatteryText));
+            OnPropertyChanged(nameof(BatteryColorHex));
+        }
+    }
+
+    public bool PhoneBatteryCritical
+    {
+        get => _phoneBatteryCritical;
+        set { _phoneBatteryCritical = value; OnPropertyChanged(); OnPropertyChanged(nameof(BatteryColorHex)); }
+    }
+
+    public bool PhoneBatteryLow
+    {
+        get => _phoneBatteryLow;
+        set { _phoneBatteryLow = value; OnPropertyChanged(); OnPropertyChanged(nameof(BatteryColorHex)); }
     }
 
     public string BatteryText => _phoneBattery >= 0 ? $"{_phoneBattery}%" : "--";
 
-    public bool IsPaired => _configService.Config.IsPaired;
-    public string PhoneName => !string.IsNullOrEmpty(_configService.Config.PhoneDeviceName) ? _configService.Config.PhoneDeviceName : "Android Phone";
+    public string BatteryColorHex =>
+        _phoneBattery < 0 ? "#868A95" :
+        (_phoneBatteryCritical || _phoneBattery <= 20) ? "#FF7A6B" :
+        (_phoneBatteryLow || _phoneBattery <= 30) ? "#FFB37A" :
+        "#8FCB9B";
 
-    public bool IsMiniPlayerMode
-    {
-        get => _isMiniPlayerMode;
-        set { _isMiniPlayerMode = value; OnPropertyChanged(); }
-    }
+    public bool IsPaired => _configService.Config.IsPaired;
+    public bool IsUnpaired => !IsPaired;
+
+    public string PhoneName => IsPaired
+        ? (!string.IsNullOrEmpty(_configService.Config.PhoneDeviceName) ? _configService.Config.PhoneDeviceName : "Android Phone")
+        : "Not Paired";
+
+    public string PhoneAddressText => IsPaired
+        ? $"{_configService.Config.PhoneIp}:{_configService.Config.PhonePort}"
+        : "";
+
+    public string PairingSubtitle => IsPaired
+        ? $"Paired with {PhoneName} ({PhoneAddressText})"
+        : "No phone connected yet — scan a QR code to start syncing.";
 
     public MainViewModel(
         ConfigService configService,
@@ -127,18 +248,18 @@ public class MainViewModel : INotifyPropertyChanged
         MediaListenerService mediaListener,
         SyncClientService syncClient,
         PairingService pairingService,
-        PhoneWebSocketService webSocketService,
         DiscordRpcService discordRpc,
-        LyricsService lyricsService)
+        LyricsService lyricsService,
+        SettingsViewModel settingsViewModel)
     {
         _configService = configService;
         _databaseService = databaseService;
         _mediaListener = mediaListener;
         _syncClient = syncClient;
         _pairingService = pairingService;
-        _webSocketService = webSocketService;
         _discordRpc = discordRpc;
         _lyricsService = lyricsService;
+        Settings = settingsViewModel;
 
         _mediaListener.PlaybackChanged += OnPlaybackChanged;
         _mediaListener.TrackLogged += OnTrackLogged;
@@ -146,6 +267,23 @@ public class MainViewModel : INotifyPropertyChanged
         _pairingService.PairingSucceeded += OnPairingSucceeded;
 
         RefreshData();
+    }
+
+    /// <summary>
+    /// Enable/disable lazy lyrics fetching (only active when Lyrics tab or MiniPlayer is open).
+    /// Prevents leaking every played track to lrclib.net in the background.
+    /// </summary>
+    public void SetLyricsDemand(bool active)
+    {
+        _lyricsDemandActive = active;
+        if (active && _nowPlaying != null)
+        {
+            string key = $"{_nowPlaying.Title}|{_nowPlaying.Artist}";
+            if (!string.Equals(key, _lastLyricsTrackKey, StringComparison.Ordinal))
+            {
+                _ = LoadLyricsAsync(_nowPlaying.Title, _nowPlaying.Artist, _nowPlaying.Album, _nowPlaying.DurationMs);
+            }
+        }
     }
 
     private static void RunOnUI(Action action)
@@ -165,23 +303,20 @@ public class MainViewModel : INotifyPropertyChanged
     {
         RunOnUI(() =>
         {
-            // Stats
             Stats = _databaseService.GetDetailedStats();
 
-            // Counts
             var (p, s, f) = _databaseService.GetQueueCounts();
             PendingCount = p;
             SyncedCount = s;
             FailedCount = f;
 
-            // Recent plays
             RecentPlays.Clear();
-            foreach (var item in _databaseService.GetRecentPlays(40))
+            foreach (var item in _databaseService.GetRecentPlays(60))
             {
                 RecentPlays.Add(item);
             }
+            OnPropertyChanged(nameof(HasRecentPlays));
 
-            // 7-day history
             DailyHistory.Clear();
             foreach (var d in _databaseService.Get7DayHistoryStats())
             {
@@ -189,24 +324,13 @@ public class MainViewModel : INotifyPropertyChanged
             }
 
             OnPropertyChanged(nameof(IsPaired));
+            OnPropertyChanged(nameof(IsUnpaired));
+            OnPropertyChanged(nameof(CanSyncNow));
             OnPropertyChanged(nameof(PhoneName));
+            OnPropertyChanged(nameof(PhoneAddressText));
+            OnPropertyChanged(nameof(PairingSubtitle));
 
-            RefreshAvailableSessions();
-        });
-    }
-
-    public void RefreshAvailableSessions()
-    {
-        var detected = _mediaListener.SessionManager.GetAvailableSessionNames();
-        RunOnUI(() =>
-        {
-            foreach (var name in detected)
-            {
-                if (!AvailableSessions.Contains(name))
-                {
-                    AvailableSessions.Add(name);
-                }
-            }
+            Settings.RefreshAvailableSessions();
         });
     }
 
@@ -214,48 +338,106 @@ public class MainViewModel : INotifyPropertyChanged
     {
         RunOnUI(() =>
         {
-            string? prevTrack = _nowPlaying != null ? $"{_nowPlaying.Title}|{_nowPlaying.Artist}" : null;
             NowPlaying = info;
-
-            // Discord RPC
             _discordRpc.UpdatePresence(info);
 
-            // WebSocket to phone
-            _ = _webSocketService.SendNowPlayingAsync(info);
-
-            // Check if track changed to load lyrics
-            string? newTrack = info != null ? $"{info.Title}|{info.Artist}" : null;
-            if (newTrack != prevTrack && info != null)
+            if (info == null)
             {
-                _ = LoadLyricsAsync(info.Title, info.Artist, info.Album, info.DurationMs);
+                _lastLyricsTrackKey = null;
+                Lyrics = null;
+                CurrentLyricLine = "";
+                NextLyricLine = "";
+                IsLoadingLyrics = false;
+                return;
             }
-            else if (info != null && _lyrics != null && _lyrics.Synced.Count > 0)
+
+            string trackKey = $"{info.Title}|{info.Artist}";
+            if (!string.Equals(trackKey, _lastLyricsTrackKey, StringComparison.Ordinal))
             {
-                // Update current synchronized lyric line
-                double elapsedSec = info.ListenedMs / 1000.0;
-                var currentLine = _lyrics.Synced.LastOrDefault(l => l.Time <= elapsedSec);
-                if (currentLine != null)
+                Lyrics = null;
+                CurrentLyricLine = "";
+                NextLyricLine = "";
+                IsLoadingLyrics = false;
+                if (_lyricsDemandActive)
                 {
-                    CurrentLyricLine = currentLine.Text;
+                    _ = LoadLyricsAsync(info.Title, info.Artist, info.Album, info.DurationMs);
                 }
+            }
+            else if (_lyrics != null && _lyrics.Synced.Count > 0)
+            {
+                UpdateActiveLyricLines(info.DisplayPositionMs);
             }
         });
     }
 
+    private void UpdateActiveLyricLines(long positionMs)
+    {
+        if (_lyrics == null || _lyrics.Synced.Count == 0)
+        {
+            CurrentLyricLine = _lyrics?.Instrumental == true ? "[Instrumental]" : "";
+            NextLyricLine = "";
+            return;
+        }
+
+        double posSec = positionMs / 1000.0;
+        int idx = -1;
+        for (int i = 0; i < _lyrics.Synced.Count; i++)
+        {
+            if (_lyrics.Synced[i].Time <= posSec)
+                idx = i;
+            else
+                break;
+        }
+
+        if (idx >= 0)
+        {
+            CurrentLyricLine = _lyrics.Synced[idx].Text;
+            NextLyricLine = idx + 1 < _lyrics.Synced.Count ? _lyrics.Synced[idx + 1].Text : "";
+        }
+        else
+        {
+            CurrentLyricLine = "";
+            NextLyricLine = _lyrics.Synced[0].Text;
+        }
+    }
+
     private async Task LoadLyricsAsync(string title, string artist, string album, long durationMs)
     {
-        var result = await _lyricsService.GetLyricsAsync(title, artist, album, durationMs);
-        RunOnUI(() =>
+        string key = $"{title}|{artist}";
+        _lastLyricsTrackKey = key;
+        RunOnUI(() => IsLoadingLyrics = true);
+
+        try
         {
-            Lyrics = result;
-            CurrentLyricLine = result.Synced.FirstOrDefault()?.Text ?? result.Plain;
-        });
+            var result = await _lyricsService.GetLyricsAsync(title, artist, album, durationMs);
+            RunOnUI(() =>
+            {
+                if (!string.Equals(_lastLyricsTrackKey, key, StringComparison.Ordinal))
+                    return;
+
+                Lyrics = result;
+                UpdateActiveLyricLines(_nowPlaying?.DisplayPositionMs ?? 0);
+            });
+        }
+        finally
+        {
+            RunOnUI(() =>
+            {
+                if (string.Equals(_lastLyricsTrackKey, key, StringComparison.Ordinal))
+                    IsLoadingLyrics = false;
+            });
+        }
     }
 
     private void OnTrackLogged(string title, string artist)
     {
         RefreshData();
-        _ = TriggerSyncAsync();
+        // Wait for the 40s settle window before auto-syncing so Android's 30s batch flush
+        // writes phone-side Spotify Connect / Mornye plays first and deduplicates cleanly.
+        if (IsPaired)
+        {
+            RunOnUI(() => SyncStatus = "Queued (syncing in ~40s)");
+        }
     }
 
     private void OnPairingSucceeded(string deviceName)
@@ -263,21 +445,69 @@ public class MainViewModel : INotifyPropertyChanged
         RunOnUI(() =>
         {
             OnPropertyChanged(nameof(IsPaired));
+            OnPropertyChanged(nameof(IsUnpaired));
+            OnPropertyChanged(nameof(CanSyncNow));
             OnPropertyChanged(nameof(PhoneName));
+            OnPropertyChanged(nameof(PhoneAddressText));
+            OnPropertyChanged(nameof(PairingSubtitle));
             SyncStatus = $"Paired with {deviceName}";
         });
         RefreshData();
-        _ = TriggerSyncAsync();
+        _ = TriggerSyncAsync(ignoreBackoff: true);
+        _ = RefreshBatteryAsync();
     }
 
-    public async Task TriggerSyncAsync()
+    public async Task RefreshBatteryAsync()
     {
-        var (count, msg) = await _syncClient.SyncBatchAsync();
+        if (!IsPaired)
+        {
+            RunOnUI(() =>
+            {
+                PhoneBattery = -1;
+                PhoneBatteryCritical = false;
+                PhoneBatteryLow = false;
+            });
+            return;
+        }
+
+        var (level, isCrit, isLow) = await _syncClient.GetBatteryInfoAsync();
         RunOnUI(() =>
         {
-            SyncStatus = msg;
-            RefreshData();
+            PhoneBattery = level;
+            PhoneBatteryCritical = isCrit;
+            PhoneBatteryLow = isLow;
         });
+    }
+
+    public async Task TriggerSyncAsync(bool ignoreBackoff = false, bool bypassSettleWindow = false)
+    {
+        if (IsSyncing) return;
+
+        RunOnUI(() => IsSyncing = true);
+        try
+        {
+            var (_, msg) = await _syncClient.SyncBatchAsync(ignoreBackoff: ignoreBackoff, bypassSettleWindow: bypassSettleWindow);
+            RunOnUI(() => SyncStatus = msg);
+        }
+        finally
+        {
+            RunOnUI(() =>
+            {
+                IsSyncing = false;
+                RefreshData();
+            });
+        }
+    }
+
+    public async Task RetryFailedPlaysAsync()
+    {
+        int count = _databaseService.RetryFailedPlays();
+        if (count > 0)
+        {
+            SyncStatus = $"Retrying {count} failed plays...";
+            RefreshData();
+            await TriggerSyncAsync(ignoreBackoff: true, bypassSettleWindow: true);
+        }
     }
 
     public async Task PlayPauseAsync() => await _mediaListener.TryTogglePlayPauseAsync();
@@ -298,12 +528,6 @@ public class MainViewModel : INotifyPropertyChanged
 
     public int ExportCsv(string path) => _databaseService.ExportToCsv(path);
     public int ExportJson(string path) => _databaseService.ExportToJson(path);
-
-    public void SaveConfig()
-    {
-        _configService.SaveConfig();
-        AutostartService.SetAutostart(_configService.Config.Autostart);
-    }
 
     protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
     {

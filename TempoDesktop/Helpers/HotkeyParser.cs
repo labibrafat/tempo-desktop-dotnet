@@ -88,7 +88,7 @@ public static class HotkeyParser
             "TAB" => 0x09,
 
             // Media keys
-            "PLAY" or "PLAYPAUSE" or "MEDIA_PLAY_PAUSE" => 0xB3,
+            "PLAY" or "PLAYPAUSE" or "MEDIAPLAYPAUSE" or "MEDIA_PLAY_PAUSE" => 0xB3,
             "NEXT" or "MEDIANEXT" or "MEDIA_NEXT" => 0xB0,
             "PREV" or "PREVIOUS" or "MEDIAPREV" or "MEDIA_PREV" => 0xB1,
 
@@ -114,5 +114,92 @@ public static class HotkeyParser
 
             _ => 0
         };
+    }
+
+    public static bool TryFormatKeyGesture(ModifierKeys modifiers, Key key, out string hotkeyString)
+    {
+        hotkeyString = "";
+
+        if (key is Key.None or Key.System or
+            Key.LeftCtrl or Key.RightCtrl or
+            Key.LeftAlt or Key.RightAlt or
+            Key.LeftShift or Key.RightShift or
+            Key.LWin or Key.RWin)
+        {
+            return false;
+        }
+
+        bool isStandaloneAllowed = false;
+        string? keyToken = key switch
+        {
+            >= Key.A and <= Key.Z => key.ToString(),
+            >= Key.D0 and <= Key.D9 => ((int)(key - Key.D0)).ToString(),
+            >= Key.NumPad0 and <= Key.NumPad9 => ((int)(key - Key.NumPad0)).ToString(),
+            >= Key.F1 and <= Key.F12 => MarkStandalone(key.ToString(), ref isStandaloneAllowed),
+            Key.Left => "Left",
+            Key.Right => "Right",
+            Key.Up => "Up",
+            Key.Down => "Down",
+            Key.Space => "Space",
+            Key.Tab => "Tab",
+            Key.MediaPlayPause => MarkStandalone("MediaPlayPause", ref isStandaloneAllowed),
+            Key.MediaNextTrack => MarkStandalone("MediaNext", ref isStandaloneAllowed),
+            Key.MediaPreviousTrack => MarkStandalone("MediaPrev", ref isStandaloneAllowed),
+            _ => null
+        };
+
+        if (string.IsNullOrEmpty(keyToken))
+            return false;
+
+        if (modifiers == ModifierKeys.None && !isStandaloneAllowed)
+            return false;
+
+        var parts = new List<string>(5);
+        if (modifiers.HasFlag(ModifierKeys.Control)) parts.Add("Control");
+        if (modifiers.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
+        if (modifiers.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
+        if (modifiers.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
+        parts.Add(keyToken);
+
+        string candidate = string.Join("+", parts);
+        if (!TryParse(candidate, out _, out _))
+            return false;
+
+        hotkeyString = candidate;
+        return true;
+    }
+
+    private static string MarkStandalone(string token, ref bool isStandaloneAllowed)
+    {
+        isStandaloneAllowed = true;
+        return token;
+    }
+
+    public static string FormatDisplay(string? hotkeyString)
+    {
+        if (string.IsNullOrWhiteSpace(hotkeyString))
+            return "Not set";
+
+        string[] parts = hotkeyString.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+            return "Not set";
+
+        var formatted = parts.Select(part => part.ToLowerInvariant() switch
+        {
+            "control" or "ctrl" => "Ctrl",
+            "alt" => "Alt",
+            "shift" => "Shift",
+            "windows" or "win" => "Win",
+            "mediaplaypause" or "media_play_pause" => "Media Play",
+            "medianext" or "media_next" => "Media Next",
+            "mediaprev" or "media_prev" => "Media Prev",
+            "leftarrow" => "Left",
+            "rightarrow" => "Right",
+            "uparrow" => "Up",
+            "downarrow" => "Down",
+            _ => part
+        });
+
+        return string.Join(" + ", formatted);
     }
 }

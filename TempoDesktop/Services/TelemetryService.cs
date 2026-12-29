@@ -1,22 +1,19 @@
 using System.IO;
-using System.Net.Http;
-using System.Text;
 using System.Text.Json;
-using TempoDesktop.Models;
 
 namespace TempoDesktop.Services;
 
 public class TelemetryService : IDisposable
 {
+    private const long MaxLogBytes = 1024 * 1024; // 1 MB
+
     private readonly ConfigService _configService;
-    private readonly HttpClient _httpClient;
     private readonly string _localLogPath;
     private readonly object _lock = new();
 
-    public TelemetryService(ConfigService configService, HttpClient? httpClient = null)
+    public TelemetryService(ConfigService configService)
     {
         _configService = configService;
-        _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
 
         string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TempoDesktop");
         Directory.CreateDirectory(appData);
@@ -36,7 +33,7 @@ public class TelemetryService : IDisposable
                 eventName,
                 timestamp = DateTime.UtcNow.ToString("o"),
                 platform = "Windows",
-                version = "2.0.0-dotnet9",
+                version = "2.1.0-dotnet9",
                 properties
             };
 
@@ -44,32 +41,24 @@ public class TelemetryService : IDisposable
 
             lock (_lock)
             {
+                if (File.Exists(_localLogPath) && new FileInfo(_localLogPath).Length > MaxLogBytes)
+                {
+                    string rotated = _localLogPath + ".old";
+                    File.Move(_localLogPath, rotated, overwrite: true);
+                }
+
                 File.AppendAllText(_localLogPath, json + Environment.NewLine);
             }
         }
         catch
         {
-            // Fail silently; telemetry should never crash the app
+            // Never crash the app due to telemetry logging
         }
     }
 
-    public void TrackHotkey(string action)
-    {
-        TrackEvent("HotkeyAction", new { action });
-    }
-
-    public void TrackPlayback(string source, long durationMs, bool qualified)
-    {
-        TrackEvent("Playback", new { source, durationMs, qualified });
-    }
-
-    public void TrackError(string context, string message)
-    {
-        TrackEvent("Error", new { context, message });
-    }
+    public void TrackHotkey(string action) => TrackEvent("HotkeyAction", new { action });
 
     public void Dispose()
     {
-        _httpClient.Dispose();
     }
 }

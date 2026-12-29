@@ -4,9 +4,19 @@ using TempoDesktop.Helpers;
 
 namespace TempoDesktop.Services;
 
+public enum HotkeyRegisterStatus
+{
+    Disabled,
+    Registered,
+    InvalidFormat,
+    ConflictInUse,
+    Failed
+}
+
 public sealed class HotkeyManager : IDisposable
 {
     private const int WM_HOTKEY = 0x0312;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -29,14 +39,18 @@ public sealed class HotkeyManager : IDisposable
         _hwndSource?.AddHook(HwndHook);
     }
 
-    public bool Register(string hotkeyString, Action callback)
+    public HotkeyRegisterStatus RegisterWithStatus(string? hotkeyString, Action callback)
     {
-        if (_disposed || _hWnd == IntPtr.Zero) return false;
+        if (string.IsNullOrWhiteSpace(hotkeyString))
+            return HotkeyRegisterStatus.Disabled;
+
+        if (_disposed || _hWnd == IntPtr.Zero)
+            return HotkeyRegisterStatus.Failed;
 
         if (!HotkeyParser.TryParse(hotkeyString, out uint modifiers, out uint vk))
         {
             Console.WriteLine($"[Hotkey] Failed to parse hotkey: {hotkeyString}");
-            return false;
+            return HotkeyRegisterStatus.InvalidFormat;
         }
 
         int id = Interlocked.Increment(ref _currentId);
@@ -46,15 +60,16 @@ public sealed class HotkeyManager : IDisposable
         {
             _registeredHotkeys[id] = (hotkeyString, callback);
             Console.WriteLine($"[Hotkey] Registered '{hotkeyString}' (id: {id})");
-            return true;
+            return HotkeyRegisterStatus.Registered;
         }
-        else
-        {
-            int err = Marshal.GetLastWin32Error();
-            Console.WriteLine($"[Hotkey] RegisterHotKey failed for '{hotkeyString}' (Win32 error: {err})");
-            return false;
-        }
+
+        int err = Marshal.GetLastWin32Error();
+        Console.WriteLine($"[Hotkey] RegisterHotKey failed for '{hotkeyString}' (Win32 error: {err})");
+        return err == ErrorHotkeyAlreadyRegistered ? HotkeyRegisterStatus.ConflictInUse : HotkeyRegisterStatus.Failed;
     }
+
+    public bool Register(string hotkeyString, Action callback) =>
+        RegisterWithStatus(hotkeyString, callback) == HotkeyRegisterStatus.Registered;
 
     public void UnregisterAll()
     {

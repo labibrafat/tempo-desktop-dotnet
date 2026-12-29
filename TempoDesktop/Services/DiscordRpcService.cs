@@ -10,6 +10,11 @@ public class DiscordRpcService : IDisposable
     private DiscordRpcClient? _client;
     private bool _initialized;
 
+    private string? _lastTitle;
+    private string? _lastArtist;
+    private bool _lastIsPlaying;
+    private DateTime _lastPresenceUpdateUtc = DateTime.MinValue;
+
     public DiscordRpcService(ConfigService configService)
     {
         _configService = configService;
@@ -37,7 +42,10 @@ public class DiscordRpcService : IDisposable
     {
         if (!_configService.Config.DiscordRpcEnabled)
         {
-            Clear();
+            if (_initialized)
+            {
+                ClearAndDisposeClient();
+            }
             return;
         }
 
@@ -48,9 +56,20 @@ public class DiscordRpcService : IDisposable
 
         if (_client == null || !_client.IsInitialized || info == null || string.IsNullOrWhiteSpace(info.Title))
         {
-            Clear();
+            if (_lastTitle != null)
+            {
+                Clear();
+            }
             return;
         }
+
+        // Throttle updates: only push when track/play state changes or every 15s
+        bool stateChanged = !string.Equals(_lastTitle, info.Title, StringComparison.Ordinal) ||
+                            !string.Equals(_lastArtist, info.Artist, StringComparison.Ordinal) ||
+                            _lastIsPlaying != info.IsPlaying;
+
+        if (!stateChanged && (DateTime.UtcNow - _lastPresenceUpdateUtc).TotalSeconds < 15.0)
+            return;
 
         try
         {
@@ -75,7 +94,7 @@ public class DiscordRpcService : IDisposable
 
             if (info.IsPlaying && info.DurationMs > 0)
             {
-                long elapsedSec = Math.Max(0, info.ListenedMs / 1000);
+                long elapsedSec = Math.Max(0, info.DisplayPositionMs / 1000);
                 var now = DateTime.UtcNow;
                 var start = now.AddSeconds(-elapsedSec);
                 var end = start.AddMilliseconds(info.DurationMs);
@@ -88,6 +107,10 @@ public class DiscordRpcService : IDisposable
             }
 
             _client.SetPresence(presence);
+            _lastTitle = info.Title;
+            _lastArtist = info.Artist;
+            _lastIsPlaying = info.IsPlaying;
+            _lastPresenceUpdateUtc = DateTime.UtcNow;
         }
         catch (Exception ex)
         {
@@ -102,13 +125,23 @@ public class DiscordRpcService : IDisposable
             _client?.ClearPresence();
         }
         catch { }
+
+        _lastTitle = null;
+        _lastArtist = null;
+        _lastIsPlaying = false;
+        _lastPresenceUpdateUtc = DateTime.MinValue;
+    }
+
+    private void ClearAndDisposeClient()
+    {
+        Clear();
+        try { _client?.Dispose(); } catch { }
+        _client = null;
+        _initialized = false;
     }
 
     public void Dispose()
     {
-        Clear();
-        _client?.Dispose();
-        _client = null;
-        _initialized = false;
+        ClearAndDisposeClient();
     }
 }

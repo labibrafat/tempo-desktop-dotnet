@@ -6,48 +6,67 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         mc:Ignorable="d"
         Title="Pair with Tempo Mobile"
-        Height="540" Width="440"
+        Height="600" Width="448"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica">
+        WindowBackdropType="None"
+        FontFamily="{StaticResource TempoFontFamily}">
 
-    <Grid Background="#121214" Margin="24">
+    <Grid Background="{DynamicResource TempoBgBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,0,0,16">
-            <TextBlock Text="Connect Tempo Phone" FontSize="20" FontWeight="SemiBold" Foreground="#FFFFFF" HorizontalAlignment="Center"/>
-            <TextBlock Text="Open Tempo on your phone → Settings → Desktop Sync → Scan QR" FontSize="12" Foreground="#888899" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0"/>
-        </StackPanel>
+        <ui:TitleBar Grid.Row="0" Title="Pair Phone" ShowMaximize="False" ShowMinimize="False"/>
 
-        <!-- QR Code Container -->
-        <Border Grid.Row="1" Background="#FFFFFF" CornerRadius="16" Padding="16" Width="260" Height="260" HorizontalAlignment="Center" VerticalAlignment="Center">
-            <Image x:Name="QrImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-        </Border>
+        <Grid Grid.Row="1" Margin="26,10,26,22">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-        <!-- Connection Details -->
-        <StackPanel Grid.Row="2" Margin="0,16,0,0" HorizontalAlignment="Center">
-            <Border Background="#1C1C22" CornerRadius="8" Padding="12,8">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <TextBlock Text="Desktop IP: " Foreground="#777788" FontSize="11"/>
-                    <TextBlock x:Name="TxtDesktopIp" Text="192.168.0.x:8766" Foreground="#FFFFFF" FontWeight="Medium" FontSize="11" Margin="0,0,16,0"/>
-                    <TextBlock Text="Token: " Foreground="#777788" FontSize="11"/>
-                    <TextBlock x:Name="TxtTokenPreview" Text="c8eb1f..." Foreground="#88AAFF" FontWeight="Medium" FontSize="11"/>
-                </StackPanel>
+            <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,0,0,16">
+                <TextBlock Text="Connect Tempo Phone" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" HorizontalAlignment="Center"/>
+                <TextBlock Text="Tempo on phone → Settings → Desktop Sync → Scan QR" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,5,0,10"/>
+                <Border x:Name="SecurityBadge" Background="#208FCB9B" CornerRadius="8" Padding="11,4" HorizontalAlignment="Center" BorderBrush="#478FCB9B" BorderThickness="1">
+                    <TextBlock x:Name="TxtSecurityMode" Text="ECDH Encrypted (v3)" Foreground="#8FCB9B" FontSize="11" FontWeight="SemiBold"/>
+                </Border>
+            </StackPanel>
+
+            <!-- Crisp White QR Card -->
+            <Border Grid.Row="1" Background="#FFFFFF" CornerRadius="18" Padding="16" Width="256" Height="256" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image x:Name="QrImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
             </Border>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
-                <ui:ProgressRing IsIndeterminate="True" Width="16" Height="16" Margin="0,0,8,0"/>
-                <TextBlock x:Name="TxtPairingStatus" Text="Waiting for phone to scan... (Active 2-way probe active)" Foreground="#A0A0B0" FontSize="12"/>
-            </StackPanel>
-        </StackPanel>
+            <!-- Connection Details -->
+            <StackPanel Grid.Row="2" Margin="0,16,0,0" HorizontalAlignment="Center">
+                <Border Background="{DynamicResource TempoSurface1Brush}" CornerRadius="10" Padding="14,9" BorderBrush="{DynamicResource TempoCardEdgeBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <TextBlock Text="PC  " Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtDesktopIp" Text="192.168.0.x:8766" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="KEY  " Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtTokenPreview" Text="..." Foreground="{DynamicResource TempoAccentBrush}" FontWeight="Medium" FontSize="11.5" FontFamily="Consolas" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
 
-        <!-- Close / Cancel Button -->
-        <Button Grid.Row="3" Content="Close" Width="100" HorizontalAlignment="Center" Margin="0,16,0,0" Click="OnCloseClicked"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                    <ui:ProgressRing x:Name="SpinnerRing" IsIndeterminate="True" Width="15" Height="15" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="TxtPairingStatus" Text="Waiting for phone to scan..." Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="12"/>
+                </StackPanel>
+
+                <Button x:Name="BtnToggleMode" Content="Firewall blocking? Switch to Compatibility QR (v2)" Click="OnToggleModeClicked"
+                        Style="{StaticResource TempoGhostButtonStyle}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+
+            <!-- Actions -->
+            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                <Button Content="Refresh QR" Click="OnRefreshQrClicked" Style="{StaticResource TempoSecondaryButtonStyle}" Margin="0,0,10,0"/>
+                <Button Content="Cancel" Width="96" Click="OnCloseClicked" Style="{StaticResource TempoGhostButtonStyle}"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </ui:FluentWindow>

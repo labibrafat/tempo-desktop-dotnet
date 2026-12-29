@@ -40,9 +40,6 @@ public class AppConfig
     [JsonPropertyName("track_browsers")]
     public bool TrackBrowsers { get; set; } = true;
 
-    [JsonPropertyName("audio_recognition_enabled")]
-    public bool AudioRecognitionEnabled { get; set; } = true;
-
     [JsonPropertyName("strict_music_shield")]
     public bool StrictMusicShield { get; set; } = true;
 
@@ -65,7 +62,10 @@ public class AppConfig
     public string PreferredSession { get; set; } = "Auto";
 
     [JsonPropertyName("theme")]
-    public string Theme { get; set; } = "Dark";
+    public string Theme { get; set; } = "Obsidian";
+
+    [JsonPropertyName("accent")]
+    public string Accent { get; set; } = "Silver";
 
     [JsonIgnore]
     public bool IsPaired => Paired && !string.IsNullOrWhiteSpace(AuthToken);

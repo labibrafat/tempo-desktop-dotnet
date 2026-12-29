@@ -1,4 +1,3 @@
-using System.Data;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +8,8 @@ namespace TempoDesktop.Services;
 
 public class DatabaseService
 {
+    public const int MaxRetryCount = 5;
+
     private readonly string _dbPath;
     private readonly string _connectionString;
 
@@ -17,6 +18,9 @@ public class DatabaseService
         if (!string.IsNullOrEmpty(customDbPath))
         {
             _dbPath = customDbPath;
+            string? dir = Path.GetDirectoryName(_dbPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
         }
         else
         {
@@ -39,44 +43,69 @@ public class DatabaseService
     {
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout = 5000;";
+        pragma.ExecuteNonQuery();
         return conn;
     }
 
     private void InitDatabase()
     {
         using var conn = GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-            CREATE TABLE IF NOT EXISTS queued_plays (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album TEXT,
-                duration_ms INTEGER DEFAULT 0,
-                listened_ms INTEGER DEFAULT 0,
-                source_app TEXT DEFAULT 'Desktop',
-                timestamp_utc INTEGER NOT NULL,
-                status TEXT DEFAULT 'queued',
-                retry_count INTEGER DEFAULT 0,
-                error_message TEXT,
-                created_at INTEGER NOT NULL,
-                thumbnail TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_status_created ON queued_plays(status, created_at);
-        ";
-        cmd.ExecuteNonQuery();
-
-        // Check if thumbnail column exists in case older DB schema
-        try
+        using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "ALTER TABLE queued_plays ADD COLUMN thumbnail TEXT;";
+            cmd.CommandText = @"
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = NORMAL;
+                CREATE TABLE IF NOT EXISTS queued_plays (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    album TEXT,
+                    duration_ms INTEGER DEFAULT 0,
+                    listened_ms INTEGER DEFAULT 0,
+                    source_app TEXT DEFAULT 'Desktop',
+                    timestamp_utc INTEGER NOT NULL,
+                    status TEXT DEFAULT 'queued',
+                    retry_count INTEGER DEFAULT 0,
+                    error_message TEXT,
+                    created_at INTEGER NOT NULL,
+                    thumbnail TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_status_created ON queued_plays(status, created_at);
+                CREATE INDEX IF NOT EXISTS idx_timestamp_utc ON queued_plays(timestamp_utc);
+            ";
             cmd.ExecuteNonQuery();
         }
-        catch
+
+        // One-time cleanup: purge bloated base64 thumbnail blobs from legacy rows and reclaim disk space
+        try
         {
-            // Column already exists
+            long hasThumbnails = 0;
+            using (var checkCmd = conn.CreateCommand())
+            {
+                checkCmd.CommandText = "SELECT EXISTS(SELECT 1 FROM queued_plays WHERE thumbnail IS NOT NULL);";
+                hasThumbnails = Convert.ToInt64(checkCmd.ExecuteScalar() ?? 0L);
+            }
+
+            if (hasThumbnails == 1)
+            {
+                using (var cleanCmd = conn.CreateCommand())
+                {
+                    cleanCmd.CommandText = "UPDATE queued_plays SET thumbnail = NULL WHERE thumbnail IS NOT NULL;";
+                    cleanCmd.ExecuteNonQuery();
+                }
+
+                using (var vacuumCmd = conn.CreateCommand())
+                {
+                    vacuumCmd.CommandText = "VACUUM; PRAGMA wal_checkpoint(TRUNCATE);";
+                    vacuumCmd.ExecuteNonQuery();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[DB] Thumbnail cleanup skipped: {ex.Message}");
         }
     }
 
@@ -103,7 +132,7 @@ public class DatabaseService
         {
             checkCmd.CommandText = @"
                 SELECT id FROM queued_plays
-                WHERE title = @title AND artist = @artist
+                WHERE title = @title COLLATE NOCASE AND artist = @artist COLLATE NOCASE
                   AND ABS(timestamp_utc - @ts) < 180000
                 LIMIT 1;
             ";
@@ -116,7 +145,7 @@ public class DatabaseService
                 return -1;
         }
 
-        // Insert
+        // Insert (thumbnails are intentionally NOT persisted to avoid bloating the queue DB)
         using (var insertCmd = conn.CreateCommand())
         {
             insertCmd.CommandText = @"
@@ -125,7 +154,7 @@ public class DatabaseService
                     source_app, timestamp_utc, status, created_at, thumbnail
                 ) VALUES (
                     @title, @artist, @album, @duration_ms, @listened_ms,
-                    @source_app, @timestamp_utc, 'queued', @created_at, @thumbnail
+                    @source_app, @timestamp_utc, 'queued', @created_at, NULL
                 );
                 SELECT last_insert_rowid();
             ";
@@ -137,25 +166,39 @@ public class DatabaseService
             insertCmd.Parameters.AddWithValue("@source_app", string.IsNullOrWhiteSpace(sourceApp) ? "Desktop" : sourceApp.Trim());
             insertCmd.Parameters.AddWithValue("@timestamp_utc", tsUtc);
             insertCmd.Parameters.AddWithValue("@created_at", nowMs);
-            insertCmd.Parameters.AddWithValue("@thumbnail", (object?)thumbnail ?? DBNull.Value);
 
             long rowId = (long)(insertCmd.ExecuteScalar() ?? -1L);
             return rowId;
         }
     }
 
-    public List<PlayEntry> GetPending(int limit = 50)
+    public List<PlayEntry> GetPending(int limit = 50, long minAgeMs = 0)
     {
         var list = new List<PlayEntry>();
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            SELECT id, title, artist, album, duration_ms, listened_ms, source_app, timestamp_utc, status, retry_count, error_message, created_at, thumbnail
-            FROM queued_plays
-            WHERE status = 'queued'
-            ORDER BY timestamp_utc ASC
-            LIMIT @limit;
-        ";
+        if (minAgeMs > 0)
+        {
+            long maxCreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - minAgeMs;
+            cmd.CommandText = @"
+                SELECT id, title, artist, album, duration_ms, listened_ms, source_app, timestamp_utc, status, retry_count, error_message, created_at
+                FROM queued_plays
+                WHERE status = 'queued' AND created_at <= @maxCreatedAt
+                ORDER BY timestamp_utc ASC
+                LIMIT @limit;
+            ";
+            cmd.Parameters.AddWithValue("@maxCreatedAt", maxCreatedAt);
+        }
+        else
+        {
+            cmd.CommandText = @"
+                SELECT id, title, artist, album, duration_ms, listened_ms, source_app, timestamp_utc, status, retry_count, error_message, created_at
+                FROM queued_plays
+                WHERE status = 'queued'
+                ORDER BY timestamp_utc ASC
+                LIMIT @limit;
+            ";
+        }
         cmd.Parameters.AddWithValue("@limit", limit);
 
         using var reader = cmd.ExecuteReader();
@@ -172,7 +215,7 @@ public class DatabaseService
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-            SELECT id, title, artist, album, duration_ms, listened_ms, source_app, timestamp_utc, status, retry_count, error_message, created_at, thumbnail
+            SELECT id, title, artist, album, duration_ms, listened_ms, source_app, timestamp_utc, status, retry_count, error_message, created_at
             FROM queued_plays
             ORDER BY timestamp_utc DESC
             LIMIT @limit;
@@ -194,11 +237,10 @@ public class DatabaseService
 
         using var conn = GetConnection();
 
-        // All-time totals
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = @"
-                SELECT COUNT(id) AS total_plays, COALESCE(SUM(listened_ms), 0) AS total_listen_ms
+                SELECT COUNT(id), COALESCE(SUM(listened_ms), 0)
                 FROM queued_plays;
             ";
             using var reader = cmd.ExecuteReader();
@@ -209,11 +251,10 @@ public class DatabaseService
             }
         }
 
-        // Today's totals
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = @"
-                SELECT COUNT(id) AS today_plays, COALESCE(SUM(listened_ms), 0) AS today_listen_ms
+                SELECT COUNT(id), COALESCE(SUM(listened_ms), 0)
                 FROM queued_plays
                 WHERE timestamp_utc >= @startOfDay;
             ";
@@ -226,7 +267,6 @@ public class DatabaseService
             }
         }
 
-        // Top artist
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = @"
@@ -243,7 +283,6 @@ public class DatabaseService
             }
         }
 
-        // Source breakdown
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = @"
@@ -304,23 +343,61 @@ public class DatabaseService
         if (ids.Count == 0) return;
 
         using var conn = GetConnection();
+        using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
-        string inClause = string.Join(",", ids);
-        cmd.CommandText = $"UPDATE queued_plays SET status = 'synced' WHERE id IN ({inClause});";
-        cmd.ExecuteNonQuery();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE queued_plays SET status = 'synced', error_message = NULL WHERE id = @id;";
+        var idParam = cmd.Parameters.Add("@id", SqliteType.Integer);
+
+        foreach (long id in ids)
+        {
+            idParam.Value = id;
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
     }
 
-    public void MarkFailed(IEnumerable<long> playIds, string errorMessage)
+    public void MarkFailed(IEnumerable<long> playIds, string errorMessage, bool permanent = false)
     {
         var ids = playIds.ToList();
         if (ids.Count == 0) return;
 
         using var conn = GetConnection();
+        using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
-        string inClause = string.Join(",", ids);
-        cmd.CommandText = $"UPDATE queued_plays SET retry_count = retry_count + 1, error_message = @err WHERE id IN ({inClause});";
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+            UPDATE queued_plays
+            SET retry_count = retry_count + 1,
+                error_message = @err,
+                status = CASE WHEN @permanent = 1 OR retry_count + 1 >= @maxRetries THEN 'failed' ELSE status END
+            WHERE id = @id;
+        ";
         cmd.Parameters.AddWithValue("@err", errorMessage);
-        cmd.ExecuteNonQuery();
+        cmd.Parameters.AddWithValue("@permanent", permanent ? 1 : 0);
+        cmd.Parameters.AddWithValue("@maxRetries", MaxRetryCount);
+        var idParam = cmd.Parameters.Add("@id", SqliteType.Integer);
+
+        foreach (long id in ids)
+        {
+            idParam.Value = id;
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    public int RetryFailedPlays()
+    {
+        using var conn = GetConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            UPDATE queued_plays
+            SET status = 'queued', retry_count = 0, error_message = NULL
+            WHERE status = 'failed';
+        ";
+        return cmd.ExecuteNonQuery();
     }
 
     public (int Pending, int Synced, int Failed) GetQueueCounts()
@@ -329,9 +406,9 @@ public class DatabaseService
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             SELECT
-                COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS pending,
-                COALESCE(SUM(CASE WHEN status = 'synced' THEN 1 ELSE 0 END), 0) AS synced,
-                COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+                COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'synced' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0)
             FROM queued_plays;
         ";
         using var reader = cmd.ExecuteReader();
@@ -377,12 +454,21 @@ public class DatabaseService
 
         foreach (var p in plays)
         {
-            string esc(string? s) => $"\"{s?.Replace("\"", "\"\"") ?? ""}\"";
-            sb.AppendLine($"{p.Id},{esc(p.Title)},{esc(p.Artist)},{esc(p.Album)},{p.DurationMs},{p.ListenedMs},{esc(p.SourceApp)},{p.TimestampUtc},{p.Status},{esc(p.FormattedTime)}");
+            sb.AppendLine($"{p.Id},{EscapeCsvCell(p.Title)},{EscapeCsvCell(p.Artist)},{EscapeCsvCell(p.Album)},{p.DurationMs},{p.ListenedMs},{EscapeCsvCell(p.SourceApp)},{p.TimestampUtc},{EscapeCsvCell(p.Status)},{EscapeCsvCell(p.FormattedTime)}");
         }
 
         File.WriteAllText(filepath, sb.ToString(), Encoding.UTF8);
         return plays.Count;
+    }
+
+    internal static string EscapeCsvCell(string? value)
+    {
+        string s = value ?? "";
+        if (s.Length > 0 && s[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        {
+            s = "'" + s;
+        }
+        return $"\"{s.Replace("\"", "\"\"")}\"";
     }
 
     public int ExportToJson(string filepath)
@@ -415,7 +501,7 @@ public class DatabaseService
             RetryCount = reader.GetInt32(9),
             ErrorMessage = reader.IsDBNull(10) ? null : reader.GetString(10),
             CreatedAt = reader.GetInt64(11),
-            Thumbnail = reader.IsDBNull(12) ? null : reader.GetString(12)
+            Thumbnail = null
         };
     }
 }

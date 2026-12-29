@@ -100,6 +100,29 @@ public class DatabaseServiceTests : IDisposable
         Assert.Equal(0, failed);
     }
 
+    [Fact]
+    public void GetPending_WithMinAgeMs_HoldsFreshPlaysUntilSettled()
+    {
+        long id = _dbService.Enqueue("Fresh Song", "Artist", "Album", 200000, 120000, "Spotify", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        Assert.True(id > 0);
+
+        // Fresh play is held back when minAgeMs = 40_000
+        Assert.Empty(_dbService.GetPending(10, minAgeMs: 40_000));
+        // Still returned when bypassing the settle window (manual sync)
+        Assert.Single(_dbService.GetPending(10, minAgeMs: 0));
+    }
+
+    [Fact]
+    public void Enqueue_CaseInsensitiveDuplicateWithinWindow_ReturnsNegativeOne()
+    {
+        long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long id1 = _dbService.Enqueue("Wicked Game", "Chris Isaak", "Heart Shaped World", 289000, 120000, "Mornye", ts);
+        long id2 = _dbService.Enqueue("wicked game", "chris isaak", "Heart Shaped World", 289000, 120000, "Spotify", ts + 10000);
+
+        Assert.True(id1 > 0);
+        Assert.Equal(-1, id2);
+    }
+
     public void Dispose()
     {
         try

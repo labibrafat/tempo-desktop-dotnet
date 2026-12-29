@@ -8,7 +8,7 @@ if (-not (Test-Path $distDir)) {
     New-Item -ItemType Directory -Path $distDir | Out-Null
 }
 
-$zipPath = Join-Path $distDir "TempoDesktop-v2.0-win-x64.zip"
+$zipPath = Join-Path $distDir "TempoDesktop-v2.1-win-x64.zip"
 if (Test-Path $zipPath) {
     Remove-Item $zipPath -Force
 }

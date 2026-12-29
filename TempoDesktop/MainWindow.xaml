@@ -6,70 +6,126 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         mc:Ignorable="d"
         Title="Tempo Desktop Sync"
-        Height="720" Width="980"
-        MinHeight="600" MinWidth="800"
+        Height="760" Width="1000"
+        MinHeight="620" MinWidth="840"
         WindowStartupLocation="CenterScreen"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica">
+        WindowBackdropType="None"
+        FontFamily="{StaticResource TempoFontFamily}">
 
-    <Grid Background="#101014">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <Style x:Key="HotkeyStatusTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource TempoTextTertiaryBrush}"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value="Active">
+                    <Setter Property="Foreground" Value="{DynamicResource TempoPositiveBrush}"/>
+                </Trigger>
+                <Trigger Property="Text" Value="Conflict (in use)">
+                    <Setter Property="Foreground" Value="{DynamicResource TempoNegativeBrush}"/>
+                </Trigger>
+                <Trigger Property="Text" Value="Invalid format">
+                    <Setter Property="Foreground" Value="{DynamicResource TempoWarningBrush}"/>
+                </Trigger>
+                <Trigger Property="Text" Value="Registration failed">
+                    <Setter Property="Foreground" Value="{DynamicResource TempoWarningBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Clean ListViewItem container without ugly blue selection box -->
+        <Style x:Key="CleanListItem" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <ContentPresenter/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Studio Segmented Pill TabControl Template -->
+        <Style x:Key="TempoPillTabControlStyle" TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Pill Tray -->
+                            <Border Grid.Row="0"
+                                    Background="{DynamicResource TempoSurface1Brush}"
+                                    BorderBrush="{DynamicResource TempoCardEdgeBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="4"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,0,0,16">
+                                <TabPanel IsItemsHost="True"/>
+                            </Border>
+
+                            <ContentPresenter Grid.Row="1" ContentSource="SelectedContent"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Background="{DynamicResource TempoBgBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Custom Title Bar -->
-        <ui:TitleBar Grid.Row="0" Title="Tempo Desktop Sync" ShowMaximize="True" ShowMinimize="True">
+        <!-- Minimal Studio Title Bar -->
+        <ui:TitleBar Grid.Row="0" Title="Tempo" ShowMaximize="True" ShowMinimize="True">
             <ui:TitleBar.Header>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                    <Border Width="18" Height="18" CornerRadius="4" Background="#6366F1" Margin="0,0,8,0">
-                        <TextBlock Text="♪" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="Bold"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Border Width="20" Height="20" CornerRadius="6" Background="{DynamicResource TempoAccentBrush}" Margin="0,0,9,0">
+                        <TextBlock Text="♪" Foreground="{DynamicResource TempoOnAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11.5" FontWeight="Bold"/>
                     </Border>
-                    <TextBlock Text="Tempo Desktop Sync" FontSize="12" FontWeight="SemiBold" Foreground="#EEEEEE" VerticalAlignment="Center"/>
-                    <Border Background="#20FFFFFF" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="Native .NET 9" FontSize="10" Foreground="#A5B4FC" FontWeight="Medium"/>
+                    <TextBlock Text="Tempo" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" VerticalAlignment="Center"/>
+                    <Border Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" CornerRadius="5" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="DESKTOP" FontSize="9" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontWeight="Bold"/>
                     </Border>
+                    <TextBlock Text="v2.1" FontSize="10.5" Foreground="{DynamicResource TempoTextTertiaryBrush}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
             </ui:TitleBar.Header>
         </ui:TitleBar>
 
-        <!-- Main Body: Navigation + Content -->
-        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0" Margin="16,8,16,16">
-            <TabControl.Resources>
-                <Style TargetType="TabItem">
-                    <Setter Property="Foreground" Value="#9999AA"/>
-                    <Setter Property="FontSize" Value="13"/>
-                    <Setter Property="FontWeight" Value="Medium"/>
-                    <Setter Property="Padding" Value="16,8"/>
-                    <Setter Property="Background" Value="Transparent"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="TabItem">
-                                <Border x:Name="TabBorder" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
-                                    <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="TabBorder" Property="BorderBrush" Value="#6366F1"/>
-                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                    </Trigger>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="Foreground" Value="#EEEEEE"/>
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </TabControl.Resources>
+        <!-- Main Body -->
+        <TabControl x:Name="MainTabs"
+                    Grid.Row="1"
+                    Style="{StaticResource TempoPillTabControlStyle}"
+                    ItemContainerStyle="{StaticResource TempoPillTabItemStyle}"
+                    Margin="22,8,22,20"
+                    SelectionChanged="OnMainTabSelectionChanged">
 
             <!-- TAB 1: DASHBOARD -->
             <TabItem Header="Dashboard">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,12,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
 
-                        <!-- Top Sync Banner -->
-                        <Border Background="#181820" CornerRadius="12" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
+                        <!-- Top Connection Strip (Single Contextual Action) -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Padding="18,14" Margin="0,0,0,16">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -77,47 +133,70 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Border Width="10" Height="10" CornerRadius="5" Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <Border Width="8" Height="8" CornerRadius="4" Margin="0,0,10,0" VerticalAlignment="Center">
                                         <Border.Style>
                                             <Style TargetType="Border">
-                                                <Setter Property="Background" Value="#22C55E"/>
+                                                <Setter Property="Background" Value="{DynamicResource TempoPositiveBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsPaired}" Value="False">
-                                                        <Setter Property="Background" Value="#EF4444"/>
+                                                        <Setter Property="Background" Value="{DynamicResource TempoNegativeBrush}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
                                     </Border>
-                                    <TextBlock Text="{Binding PhoneName, FallbackValue='No Phone Paired'}" FontWeight="SemiBold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="•" Foreground="#555566" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Battery: " Foreground="#888899" FontSize="12" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding BatteryText}" Foreground="#22C55E" FontWeight="SemiBold" FontSize="12" Margin="0,0,16,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="•" Foreground="#555566" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding SyncStatus}" Foreground="#AAAAAA" FontSize="12" VerticalAlignment="Center"/>
+
+                                    <TextBlock Text="{Binding PhoneName}" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="13.5" Margin="0,0,8,0" VerticalAlignment="Center"/>
+
+                                    <TextBlock Text="{Binding PhoneAddressText}"
+                                               Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}"
+                                               Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5" FontFamily="Consolas"
+                                               Margin="0,0,12,0" VerticalAlignment="Center"/>
+
+                                    <Border Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}"
+                                            Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1"
+                                            CornerRadius="6" Padding="8,3" Margin="0,0,12,0" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="BATTERY  " FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TempoTextTertiaryBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding BatteryText}" Foreground="{Binding BatteryColorHex}" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock Text="{Binding SyncStatus}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="320"/>
                                 </StackPanel>
 
-                                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                    <Button Content="Sync Now" Click="OnSyncNowClicked" Background="#6366F1" Foreground="#FFFFFF" FontWeight="SemiBold" Padding="14,6" Margin="0,0,8,0"/>
-                                    <Button Content="Pair Phone" Click="OnPairPhoneClicked" Background="#262633" Foreground="#FFFFFF" Padding="12,6"/>
+                                <!-- Only show Sync Now when paired, or Pair Phone when unpaired -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="{Binding SyncButtonText}"
+                                            Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}"
+                                            IsEnabled="{Binding CanSyncNow}"
+                                            Click="OnSyncNowClicked"
+                                            Style="{StaticResource TempoPrimaryButtonStyle}"/>
+                                    <Button Content="Pair Phone"
+                                            Visibility="{Binding IsUnpaired, Converter={StaticResource BoolToVis}}"
+                                            Click="OnPairPhoneClicked"
+                                            Style="{StaticResource TempoPrimaryButtonStyle}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
 
                         <!-- Hero Now Playing Card -->
-                        <Border Background="#181822" CornerRadius="16" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="20">
+                        <Border Style="{StaticResource TempoHeroCardBorderStyle}" Padding="24" Margin="0,0,0,16">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Album Art Image -->
-                                <Border Grid.Column="0" Width="130" Height="130" CornerRadius="12" Background="#22222E" ClipToBounds="True" Margin="0,0,20,0">
-                                    <Image x:Name="ImgMainThumb" Stretch="UniformToFill"/>
+                                <!-- Album Art Frame -->
+                                <Border Grid.Column="0" Width="144" Height="144" CornerRadius="16" Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" ClipToBounds="True" Margin="0,0,24,0">
+                                    <Grid>
+                                        <TextBlock Text="♪" FontSize="48" Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Image x:Name="ImgMainThumb" Stretch="UniformToFill"/>
+                                    </Grid>
                                 </Border>
 
-                                <!-- Details + Controls -->
+                                <!-- Track Details & Controls -->
                                 <Grid Grid.Column="1">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
@@ -126,51 +205,75 @@
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
 
-                                    <!-- Source Badge + MiniPlayer Button -->
+                                    <!-- Masthead Kicker + Status Pill + Mini Player -->
                                     <Grid Grid.Row="0">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Background="#252538" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
-                                                <TextBlock Text="{Binding NowPlaying.Source, FallbackValue='Desktop'}" Foreground="#A5B4FC" FontSize="11" FontWeight="Medium"/>
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="{DynamicResource TempoAccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding NowPlaying.Source, FallbackValue='DESKTOP'}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TempoTextTertiaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+
+                                            <Border CornerRadius="6" Padding="8,3" Margin="0,0,10,0" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource TempoSurface2Brush}"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource TempoHairlineBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCurrentQualified}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource TempoPositiveBgBrush}"/>
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TempoPositiveBorderBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding TrackingBadgeText}" FontSize="10.5" FontWeight="SemiBold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TempoTextSecondaryBrush}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCurrentQualified}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TempoPositiveBrush}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </Border>
-                                            <TextBlock Text="{Binding NowPlaying.Album, FallbackValue=''}" Foreground="#777788" FontSize="11" TextTrimming="CharacterEllipsis"/>
+
+                                            <TextBlock Text="{Binding NowPlaying.Album, FallbackValue=''}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="260" VerticalAlignment="Center"/>
                                         </StackPanel>
-                                        <Button Content="Mini Player ↗" Click="OnLaunchMiniPlayerClicked" HorizontalAlignment="Right" Background="Transparent" Foreground="#8888AA" BorderThickness="0" FontSize="11"/>
+
+                                        <Button Content="Mini Player ↗" Click="OnLaunchMiniPlayerClicked" HorizontalAlignment="Right"
+                                                Style="{StaticResource TempoGhostButtonStyle}"/>
                                     </Grid>
 
                                     <!-- Title & Artist -->
-                                    <StackPanel Grid.Row="1" Margin="0,8,0,0">
-                                        <TextBlock Text="{Binding NowPlayingTitle}" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding NowPlayingArtist}" FontSize="14" Foreground="#9999AA" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                    <StackPanel Grid.Row="1" Margin="0,12,0,0">
+                                        <TextBlock Text="{Binding NowPlayingTitle}" FontSize="23" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding NowPlayingArtist}" FontSize="14.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
                                     </StackPanel>
 
-                                    <!-- Lyrics line preview -->
-                                    <TextBlock Grid.Row="2" Text="{Binding CurrentLyricLine, FallbackValue=''}" Foreground="#818CF8" FontSize="12" FontStyle="Italic" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,4,0,0"/>
+                                    <!-- Subtle Lyric Ticker -->
+                                    <TextBlock Grid.Row="2" Text="{Binding CurrentLyricLine, FallbackValue=''}" Foreground="{DynamicResource TempoAccentMutedBrush}" FontSize="12" FontStyle="Italic" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,6,0,0"/>
 
-                                    <!-- Progress & Controls -->
-                                    <Grid Grid.Row="3" Margin="0,6,0,0">
+                                    <!-- Progress Bar & Playback Discs -->
+                                    <Grid Grid.Row="3" Margin="0,8,0,0">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
 
-                                        <!-- Progress Bar -->
-                                        <Grid Grid.Row="0">
-                                            <ProgressBar Value="{Binding NowPlayingProgress, Mode=OneWay}" Maximum="100" Height="4" Background="#282838" Foreground="#6366F1" BorderThickness="0"/>
-                                        </Grid>
+                                        <ProgressBar Grid.Row="0" Value="{Binding NowPlayingProgress, Mode=OneWay}" Maximum="100" Style="{StaticResource TempoProgressBarStyle}"/>
 
-                                        <!-- Timers + Playback Buttons -->
-                                        <Grid Grid.Row="1" Margin="0,8,0,0">
+                                        <Grid Grid.Row="1" Margin="0,12,0,0">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding NowPlaying.FormattedElapsed, FallbackValue='0:00'}" Foreground="#777788" FontSize="11"/>
-                                                <TextBlock Text=" / " Foreground="#555566" FontSize="11"/>
-                                                <TextBlock Text="{Binding NowPlaying.FormattedDuration, FallbackValue='--:--'}" Foreground="#777788" FontSize="11"/>
+                                                <TextBlock Text="{Binding NowPlaying.FormattedElapsed, FallbackValue='0:00'}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="11.5" FontWeight="Medium"/>
+                                                <TextBlock Text="  /  " Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11"/>
+                                                <TextBlock Text="{Binding NowPlaying.FormattedDuration, FallbackValue='--:--'}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="11.5"/>
                                             </StackPanel>
 
-                                            <!-- Controls -->
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                <Button Content="⏮" Click="OnPrevClicked" Width="32" Height="32" Padding="0" Background="#262635" Foreground="#CCCCCC" Margin="0,0,6,0"/>
-                                                <Button Content="⏯" Click="OnPlayPauseClicked" Width="36" Height="36" Padding="0" Background="#6366F1" Foreground="#FFFFFF" Margin="0,0,6,0"/>
-                                                <Button Content="⏭" Click="OnNextClicked" Width="32" Height="32" Padding="0" Background="#262635" Foreground="#CCCCCC"/>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <Button Content="⏮" Click="OnPrevClicked" Style="{StaticResource TempoIconButtonStyle}" FontSize="11" Margin="0,0,8,0" ToolTip="Previous"/>
+                                                <Button Content="{Binding PlayPauseGlyph}" Click="OnPlayPauseClicked" Style="{StaticResource TempoAccentIconButtonStyle}" Width="40" Height="40" FontSize="13.5" Margin="0,0,8,0" ToolTip="Play / Pause"/>
+                                                <Button Content="⏭" Click="OnNextClicked" Style="{StaticResource TempoIconButtonStyle}" FontSize="11" ToolTip="Next"/>
                                             </StackPanel>
                                         </Grid>
                                     </Grid>
@@ -178,44 +281,51 @@
                             </Grid>
                         </Border>
 
-                        <!-- Metrics Grid -->
-                        <UniformGrid Columns="4" Rows="1" Margin="0,4,0,0">
-                            <!-- Card 1: Today Scrobbles -->
-                            <Border Background="#161620" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,8,0">
+                        <!-- 4-Column Studio Telemetry Strip -->
+                        <UniformGrid Columns="4" Rows="1">
+                            <Border Style="{StaticResource TempoCardBorderStyle}" Padding="20,18" Margin="0,0,6,0">
                                 <StackPanel>
-                                    <TextBlock Text="TODAY'S SCROBBLES" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.TodayPlays}" FontSize="24" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,4,0,0"/>
-                                    <TextBlock Text="Logged plays" FontSize="11" Foreground="#555566"/>
+                                    <TextBlock Text="TODAY'S SCROBBLES" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.TodayPlays}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,8,0,2"/>
+                                    <TextBlock Text="Logged plays" FontSize="11.5" Foreground="{DynamicResource TempoTextTertiaryBrush}"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Card 2: Today Listen Time -->
-                            <Border Background="#161620" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="4,0,4,0">
+                            <Border Style="{StaticResource TempoCardBorderStyle}" Padding="20,18" Margin="3,0,3,0">
                                 <StackPanel>
-                                    <TextBlock Text="LISTEN TIME (TODAY)" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.FormattedTodayListenMinutes}" FontSize="24" FontWeight="Bold" Foreground="#38BDF8" Margin="0,4,0,0"/>
-                                    <TextBlock Text="Active listening" FontSize="11" Foreground="#555566"/>
+                                    <TextBlock Text="LISTEN TIME" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.FormattedTodayListenMinutes}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,8,0,2"/>
+                                    <TextBlock Text="Active today" FontSize="11.5" Foreground="{DynamicResource TempoTextTertiaryBrush}"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Card 3: Top Artist -->
-                            <Border Background="#161620" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="4,0,4,0">
+                            <Border Style="{StaticResource TempoCardBorderStyle}" Padding="20,18" Margin="3,0,3,0">
                                 <StackPanel>
-                                    <TextBlock Text="TOP ARTIST" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.TopArtist}" FontSize="18" FontWeight="Bold" Foreground="#F472B6" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/>
-                                    <TextBlock Text="All-time favorite" FontSize="11" Foreground="#555566"/>
+                                    <TextBlock Text="TOP ARTIST" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.TopArtist}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,12,0,5"/>
+                                    <TextBlock Text="All-time favorite" FontSize="11.5" Foreground="{DynamicResource TempoTextTertiaryBrush}"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Card 4: Queue Status -->
-                            <Border Background="#161620" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="8,0,0,0">
+                            <Border Style="{StaticResource TempoCardBorderStyle}" Padding="20,18" Margin="6,0,0,0">
                                 <StackPanel>
-                                    <TextBlock Text="SYNC QUEUE" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                        <TextBlock Text="{Binding PendingCount}" FontSize="24" FontWeight="Bold" Foreground="#FBBF24"/>
-                                        <TextBlock Text=" pending" FontSize="12" Foreground="#888899" VerticalAlignment="Bottom" Margin="4,0,0,4"/>
+                                    <TextBlock Text="SYNC QUEUE" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,2">
+                                        <TextBlock Text="{Binding PendingCount}" FontSize="26" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TempoTextPrimaryBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasPendingPlays}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TempoWarningBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text=" pending" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" VerticalAlignment="Bottom" Margin="5,0,0,5"/>
                                     </StackPanel>
-                                    <TextBlock Text="{Binding SyncedCount, StringFormat='{}{0} synced to phone'}" FontSize="11" Foreground="#555566"/>
+                                    <TextBlock Text="{Binding SyncedCount, StringFormat='{}{0} synced to phone'}" FontSize="11.5" Foreground="{DynamicResource TempoTextTertiaryBrush}"/>
                                 </StackPanel>
                             </Border>
                         </UniformGrid>
@@ -224,46 +334,113 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- TAB 2: JOURNAL / RECENT PLAYS -->
+            <!-- TAB 2: JOURNAL -->
             <TabItem Header="Journal">
-                <Grid Margin="0,12,0,0">
+                <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,12">
-                        <TextBlock Text="Recently Logged Tracks" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
-                        <Button Content="Refresh" Click="OnRefreshClicked" HorizontalAlignment="Right" Background="#262635" Foreground="#CCCCCC" Padding="12,4"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="RECENTLY LOGGED" Style="{StaticResource TempoKickerTextStyle}" VerticalAlignment="Center"/>
+                            <Border Visibility="{Binding HasFailedPlays, Converter={StaticResource BoolToVis}}"
+                                    Background="{DynamicResource TempoNegativeBgBrush}"
+                                    BorderBrush="{DynamicResource TempoNegativeBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding FailedCount, StringFormat='{}{0} failed'}" Foreground="{DynamicResource TempoNegativeBrush}" FontSize="10.5" FontWeight="SemiBold"/>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="Retry Failed" Visibility="{Binding HasFailedPlays, Converter={StaticResource BoolToVis}}"
+                                    Click="OnRetryFailedClicked" Style="{StaticResource TempoDangerButtonStyle}" Margin="0,0,8,0"/>
+                            <Button Content="Refresh" Click="OnRefreshClicked" Style="{StaticResource TempoSecondaryButtonStyle}"/>
+                        </StackPanel>
                     </Grid>
 
-                    <ListView Grid.Row="1" ItemsSource="{Binding RecentPlays}" Background="Transparent" BorderThickness="0">
+                    <!-- Empty state -->
+                    <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasRecentPlays}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="♪" FontSize="36" Foreground="{DynamicResource TempoTextTertiaryBrush}" Opacity="0.45" HorizontalAlignment="Center"/>
+                        <TextBlock Text="No plays recorded yet" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,10,0,3" HorizontalAlignment="Center"/>
+                        <TextBlock Text="Listen to music in Spotify, Mornye, Media Player, or a browser to start syncing." FontSize="12" Foreground="{DynamicResource TempoTextTertiaryBrush}" HorizontalAlignment="Center"/>
+                    </StackPanel>
+
+                    <ListView Grid.Row="1" ItemsSource="{Binding RecentPlays}" ItemContainerStyle="{StaticResource CleanListItem}" Background="Transparent" BorderThickness="0">
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="#181822" CornerRadius="8" Padding="12,8" Margin="0,0,0,6" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                                <Border Background="{DynamicResource TempoSurface1Brush}" CornerRadius="12" Padding="15,11" Margin="0,0,0,7" BorderBrush="{DynamicResource TempoCardEdgeBrush}" BorderThickness="1">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#FFFFFF" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding Artist}" Foreground="#888899" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Artist}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                         </StackPanel>
 
-                                        <Border Grid.Column="1" Background="#252538" CornerRadius="4" Padding="6,2" Margin="12,0" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding SourceApp}" Foreground="#A5B4FC" FontSize="10"/>
+                                        <Border Grid.Column="1" Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="12,0,6,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SourceApp}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="10.5" FontWeight="Medium"/>
                                         </Border>
 
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,16,0" HorizontalAlignment="Right">
-                                            <TextBlock Text="{Binding FormattedTime}" Foreground="#777788" FontSize="11"/>
-                                            <TextBlock Text="{Binding FormattedDuration}" Foreground="#555566" FontSize="10" HorizontalAlignment="Right"/>
+                                        <Border Grid.Column="2" CornerRadius="6" Padding="8,3" Margin="0,0,14,0" VerticalAlignment="Center" BorderThickness="1" ToolTip="{Binding ErrorMessage}">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource TempoWarningBgBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TempoWarningBorderBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Status}" Value="synced">
+                                                            <Setter Property="Background" Value="{DynamicResource TempoPositiveBgBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TempoPositiveBorderBrush}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="failed">
+                                                            <Setter Property="Background" Value="{DynamicResource TempoNegativeBgBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TempoNegativeBorderBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding Status}" FontSize="10.5" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TempoWarningBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Status}" Value="synced">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TempoPositiveBrush}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="failed">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TempoNegativeBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+
+                                        <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="98">
+                                            <TextBlock Text="{Binding FormattedTime}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="11.5" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="{Binding FormattedDuration}" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="10.5" HorizontalAlignment="Right"/>
                                         </StackPanel>
 
-                                        <Button Grid.Column="3" Content="✕" Click="OnDeletePlayClicked" Tag="{Binding Id}" Width="24" Height="24" Padding="0" Background="Transparent" Foreground="#EF4444" BorderThickness="0" ToolTip="Delete play"/>
+                                        <Button Grid.Column="4" Content="✕" Click="OnDeletePlayClicked" Tag="{Binding Id}"
+                                                Style="{StaticResource TempoGhostButtonStyle}" Width="28" Height="28" Padding="0" Foreground="{DynamicResource TempoNegativeBrush}" ToolTip="Delete play"/>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -272,66 +449,74 @@
                 </Grid>
             </TabItem>
 
-            <!-- TAB 3: STATS & EXPORT -->
+            <!-- TAB 3: ANALYTICS & EXPORT -->
             <TabItem Header="Analytics &amp; Export">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <!-- All Time Summary -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16">
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Padding="0" Margin="0,0,0,14">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1"/>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="ALL-TIME PLAYS" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.TotalPlays}" FontSize="24" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,4,0,0"/>
+
+                                <StackPanel Grid.Column="0" Margin="22,20">
+                                    <TextBlock Text="ALL-TIME PLAYS" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.TotalPlays}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,8,0,0"/>
                                 </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="TOTAL TIME LISTENED" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.FormattedTotalListenHours}" FontSize="24" FontWeight="Bold" Foreground="#38BDF8" Margin="0,4,0,0"/>
+
+                                <Rectangle Grid.Column="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,16"/>
+
+                                <StackPanel Grid.Column="2" Margin="22,20">
+                                    <TextBlock Text="TOTAL TIME LISTENED" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.FormattedTotalListenHours}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,8,0,0"/>
                                 </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="ACTIVE SOURCES" FontSize="10" FontWeight="Bold" Foreground="#777788"/>
-                                    <TextBlock Text="{Binding Stats.Sources.Count}" FontSize="24" FontWeight="Bold" Foreground="#A78BFA" Margin="0,4,0,0"/>
+
+                                <Rectangle Grid.Column="3" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,16"/>
+
+                                <StackPanel Grid.Column="4" Margin="22,20">
+                                    <TextBlock Text="ACTIVE SOURCES" Style="{StaticResource TempoKickerTextStyle}"/>
+                                    <TextBlock Text="{Binding Stats.Sources.Count}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}" Margin="0,8,0,0"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <!-- 7-Day History Table -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16">
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="7-Day Scrobbles &amp; Listen History" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,12"/>
-                                <ListView ItemsSource="{Binding DailyHistory}" Background="Transparent" BorderThickness="0">
+                                <TextBlock Text="7-DAY HISTORY" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,14"/>
+                                <ListView ItemsSource="{Binding DailyHistory}" ItemContainerStyle="{StaticResource CleanListItem}" Background="Transparent" BorderThickness="0">
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Margin="0,4">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="140"/>
-                                                    <ColumnDefinition Width="120"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding Day}" Foreground="#CCCCCC" FontSize="12"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Scrobbles, StringFormat='{}{0} scrobbles'}" Foreground="#38BDF8" FontSize="12"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding Minutes, StringFormat='{}{0} minutes'}" Foreground="#A5B4FC" FontSize="12"/>
-                                            </Grid>
+                                            <Border Background="{DynamicResource TempoSurface2Brush}" BorderBrush="{DynamicResource TempoHairlineBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="140"/>
+                                                        <ColumnDefinition Width="140"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Day}" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="12.5" FontWeight="SemiBold"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Scrobbles, StringFormat='{}{0} scrobbles'}" Foreground="{DynamicResource TempoTextSecondaryBrush}" FontSize="12.5"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Minutes, StringFormat='{}{0} minutes'}" Foreground="{DynamicResource TempoAccentMutedBrush}" FontSize="12.5" FontWeight="Medium"/>
+                                                </Grid>
+                                            </Border>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
                             </StackPanel>
                         </Border>
 
-                        <!-- Export Options -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16">
+                        <Border Style="{StaticResource TempoCardBorderStyle}">
                             <Grid>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Data Portability &amp; Backups" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                                    <TextBlock Text="Export your listening history to open formats" FontSize="12" Foreground="#888899" Margin="0,2,0,0"/>
+                                    <TextBlock Text="Data Portability &amp; Backups" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                    <TextBlock Text="Export your listening history to open formats (CSV or JSON)." FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Content="Export CSV" Click="OnExportCsvClicked" Background="#262635" Foreground="#FFFFFF" Margin="0,0,8,0" Padding="14,6"/>
-                                    <Button Content="Export JSON" Click="OnExportJsonClicked" Background="#262635" Foreground="#FFFFFF" Padding="14,6"/>
+                                    <Button Content="Export CSV" Click="OnExportCsvClicked" Style="{StaticResource TempoSecondaryButtonStyle}" Margin="0,0,8,0"/>
+                                    <Button Content="Export JSON" Click="OnExportJsonClicked" Style="{StaticResource TempoSecondaryButtonStyle}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -341,127 +526,414 @@
 
             <!-- TAB 4: LYRICS -->
             <TabItem Header="Lyrics">
-                <Grid Margin="0,12,0,0">
-                    <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="20">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <StackPanel>
-                                <TextBlock Text="{Binding NowPlayingTitle}" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF"/>
-                                <TextBlock Text="{Binding NowPlayingArtist}" FontSize="13" Foreground="#888899" Margin="0,2,0,16"/>
-
-                                <TextBlock x:Name="TxtPlainLyrics" Text="{Binding Lyrics.Plain}" FontSize="14" Foreground="#DDDDDD" LineHeight="24" TextWrapping="Wrap"/>
-                            </StackPanel>
-                        </ScrollViewer>
-                    </Border>
-                </Grid>
+                <Border Style="{StaticResource TempoHeroCardBorderStyle}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="{Binding NowPlayingTitle}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding NowPlayingArtist}" FontSize="13" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,3,0,14"/>
+                            <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,0,0,16"/>
+                            <TextBlock Text="{Binding Lyrics.Plain, FallbackValue='Open this tab while playing music to load lyrics.'}" FontSize="14.5" Foreground="{DynamicResource TempoTextPrimaryBrush}" Opacity="0.9" LineHeight="26" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
             </TabItem>
 
-            <!-- TAB 5: SETTINGS -->
+            <!-- TAB 5: UNIFIED SETTINGS -->
             <TabItem Header="Settings">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
 
-                        <!-- Top Action Banner -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
-                            <Grid>
-                                <StackPanel>
-                                    <TextBlock Text="Configuration &amp; Controls" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                                    <TextBlock Text="Customize global hotkeys, media prioritization, privacy shields, and sync." FontSize="12" Foreground="#888899" Margin="0,2,0,0"/>
-                                </StackPanel>
-                                <Button Content="Open Full Settings Window ↗" Click="OnOpenSettingsWindowClicked" HorizontalAlignment="Right" Background="#6366F1" Foreground="#FFFFFF" Padding="14,6"/>
-                            </Grid>
-                        </Border>
-
-                        <!-- Global Media Hotkeys Overview -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
+                        <!-- Card 1: Phone Connection & Device Rename -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="Global Media Hotkeys" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
-                                <TextBlock Text="Control playback system-wide (active in all games and desktop apps):" FontSize="12" Foreground="#888899" Margin="0,0,0,10"/>
+                                <TextBlock Text="DEVICE &amp; CONNECTION" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,14"/>
 
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Play / Pause:" Foreground="#A5B4FC" FontSize="12" FontWeight="Medium"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Config.PlayPauseHotkey, FallbackValue='Control+Alt+P'}" Foreground="#FFFFFF" FontSize="12" FontFamily="Consolas"/>
+                                <!-- Connection Row -->
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Phone Sync" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding PairingSubtitle}" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button Content="Unpair" Click="OnUnpairClicked" Visibility="{Binding IsPaired, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource TempoDangerButtonStyle}" Margin="0,0,8,0"/>
+                                        <Button Content="Scan New QR Code" Click="OnPairPhoneClicked" Style="{StaticResource TempoPrimaryButtonStyle}"/>
+                                    </StackPanel>
                                 </Grid>
 
-                                <Grid Margin="0,0,0,8">
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,16"/>
+
+                                <!-- Improved Device Renaming Row -->
+                                <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Next Track:" Foreground="#A5B4FC" FontSize="12" FontWeight="Medium"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Config.NextHotkey, FallbackValue='Control+Alt+Right'}" Foreground="#FFFFFF" FontSize="12" FontFamily="Consolas"/>
-                                </Grid>
-
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Previous Track:" Foreground="#A5B4FC" FontSize="12" FontWeight="Medium"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Config.PreviousHotkey, FallbackValue='Control+Alt+Left'}" Foreground="#FFFFFF" FontSize="12" FontFamily="Consolas"/>
-                                </Grid>
-
-                                <Button Content="Edit Hotkeys in Settings Window" Click="OnOpenSettingsWindowClicked" Background="#262636" Foreground="#A5B4FC" HorizontalAlignment="Left" Padding="12,5" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Media Session Prioritization -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
-                            <StackPanel>
-                                <TextBlock Text="Smart Media Prioritization" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
-                                <TextBlock Text="Spotify and dedicated music players are automatically prioritized over YouTube &amp; web browsers." FontSize="12" Foreground="#888899" Margin="0,0,0,12"/>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Preferred Source:" Foreground="#EEEEEE" VerticalAlignment="Center" FontSize="12"/>
-                                    <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableSessions}" SelectedItem="{Binding Config.PreferredSession}" SelectionChanged="OnPreferredSessionChanged" Background="#22222E" Foreground="#FFFFFF" Padding="6,4"/>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Desktop Name" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="How this PC appears in Tempo on your phone" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Saved ✓"
+                                                   Visibility="{Binding Settings.DesktopNameSavedFlash, Converter={StaticResource BoolToVis}}"
+                                                   Foreground="{DynamicResource TempoPositiveBrush}"
+                                                   FontSize="11.5" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBox Width="210"
+                                                 Text="{Binding Settings.DraftDesktopName, UpdateSourceTrigger=PropertyChanged}"
+                                                 KeyDown="OnDesktopNameKeyDown"
+                                                 Style="{StaticResource TempoInputStyle}"
+                                                 Margin="0,0,8,0"/>
+                                        <Button Content="Save"
+                                                IsEnabled="{Binding Settings.HasUnsavedDesktopName}"
+                                                Click="OnSaveDesktopNameClicked"
+                                                Style="{StaticResource TempoPrimaryButtonStyle}"/>
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <!-- Pairing Management -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
-                            <Grid>
-                                <StackPanel>
-                                    <TextBlock Text="Phone Connection &amp; Sync" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                                    <TextBlock Text="{Binding PhoneName, StringFormat='Paired with {0}'}" FontSize="12" Foreground="#888899" Margin="0,2,0,0"/>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Content="Unpair" Click="OnUnpairClicked" Background="#332228" Foreground="#FF6677" Padding="12,6" Margin="0,0,8,0"/>
-                                    <Button Content="Scan New QR Code" Click="OnPairPhoneClicked" Background="#6366F1" Foreground="#FFFFFF" Padding="14,6"/>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <!-- Feature Toggles -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16" Margin="0,0,0,16">
+                        <!-- Card 2: Appearance Switcher -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="Preferences &amp; Guard" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,14"/>
+                                <TextBlock Text="APPEARANCE" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,4"/>
+                                <TextBlock Text="Choose a Night Studio base theme and accent color." FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,0,0,14"/>
 
-                                <CheckBox Content="Start Tempo Desktop automatically with Windows" IsChecked="{Binding Config.Autostart}" Click="OnSettingChanged" Foreground="#EEEEEE" Margin="0,0,0,12"/>
-                                <CheckBox Content="Track web browsers (YouTube, Soundcloud, etc.)" IsChecked="{Binding Config.TrackBrowsers}" Click="OnSettingChanged" Foreground="#EEEEEE" Margin="0,0,0,12"/>
-                                <CheckBox Content="Strict Music Guard (filters adult domains and non-music video tags)" IsChecked="{Binding Config.StrictMusicShield}" Click="OnSettingChanged" Foreground="#EEEEEE" Margin="0,0,0,12"/>
-                                <CheckBox Content="Audio Fingerprinting fallback via WASAPI Loopback" IsChecked="{Binding Config.AudioRecognitionEnabled}" Click="OnSettingChanged" Foreground="#EEEEEE" Margin="0,0,0,12"/>
-                                <CheckBox Content="Discord Rich Presence status" IsChecked="{Binding Config.DiscordRpcEnabled}" Click="OnSettingChanged" Foreground="#EEEEEE" Margin="0,0,0,12"/>
-                                <CheckBox Content="Enable anonymous usage telemetry (Opt-in)" IsChecked="{Binding Config.TelemetryEnabled}" Click="OnSettingChanged" Foreground="#EEEEEE"/>
+                                <!-- Base Theme Row -->
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Base Theme" Foreground="{DynamicResource TempoTextSecondaryBrush}" VerticalAlignment="Center" FontSize="12.5" FontWeight="Medium"/>
+                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Settings.ThemeOptions}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Click="OnThemeOptionClicked" Tag="{Binding Key}" Cursor="Hand" Margin="0,0,8,6" Padding="0" Background="Transparent" BorderThickness="0">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="Chip" CornerRadius="9" Padding="11,6" BorderThickness="1">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="Background" Value="{DynamicResource TempoSurface2Brush}"/>
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource TempoHairlineBrush}"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                <Setter Property="Background" Value="{DynamicResource TempoAccentContainerBrush}"/>
+                                                                                <Setter Property="BorderBrush" Value="{DynamicResource TempoAccentBrush}"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Border Width="12" Height="12" CornerRadius="6" Background="{Binding BgHex}" BorderBrush="{DynamicResource TempoHairlineStrongBrush}" BorderThickness="1" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Chip" Property="Opacity" Value="0.88"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+
+                                <!-- Accent Swatches Row -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Accent" Foreground="{DynamicResource TempoTextSecondaryBrush}" VerticalAlignment="Center" FontSize="12.5" FontWeight="Medium"/>
+                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Settings.AccentOptions}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Click="OnAccentOptionClicked" Tag="{Binding Key}" ToolTip="{Binding Label}" Cursor="Hand" Margin="0,0,10,4" Padding="0" Background="Transparent" BorderThickness="0">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="Ring" Width="30" Height="30" CornerRadius="15" Padding="3" Background="Transparent" BorderThickness="1.5">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="BorderBrush" Value="Transparent"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                <Setter Property="BorderBrush" Value="{DynamicResource TempoTextPrimaryBrush}"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <Border CornerRadius="11" Background="{Binding Hex}"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Ring" Property="Opacity" Value="0.86"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
                             </StackPanel>
                         </Border>
 
-                        <!-- Database Management -->
-                        <Border Background="#181822" CornerRadius="12" BorderBrush="#20FFFFFF" BorderThickness="1" Padding="16">
-                            <Grid>
-                                <StackPanel>
-                                    <TextBlock Text="Storage &amp; Database" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                                    <TextBlock Text="Local SQLite queue database with WAL mode" FontSize="12" Foreground="#888899" Margin="0,2,0,0"/>
-                                </StackPanel>
-                                <Button Content="Clear All Plays" Click="OnClearHistoryClicked" HorizontalAlignment="Right" Background="#EF4444" Foreground="#FFFFFF" Padding="14,6"/>
-                            </Grid>
+                        <!-- Card 3: Interactive Global Media Hotkeys -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="GLOBAL MEDIA HOTKEYS" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Click a shortcut and press your key combination. Press Esc to cancel, or Backspace to clear." FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}"/>
+                                    </StackPanel>
+                                    <Button Content="Reset Defaults" Click="OnResetHotkeysClicked" Style="{StaticResource TempoGhostButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                                </Grid>
+
+                                <!-- Play / Pause Row -->
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Play / Pause" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="13.5" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Settings.PlayPauseHotkeyStatus}" Style="{StaticResource HotkeyStatusTextStyle}"/>
+                                        <Button Content="{Binding Settings.PlayPauseHotkeyDisplay}" Click="OnRecordHotkeyClicked" Tag="PlayPause">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource TempoKeycapButtonStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Settings.IsRecordingPlayPause}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource TempoAccentContainerBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TempoAccentBrush}"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource TempoAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                        <Button Content="✕" Click="OnClearHotkeyClicked" Tag="PlayPause"
+                                                Visibility="{Binding Settings.HasPlayPauseHotkey, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource TempoGhostButtonStyle}" Width="28" Height="28" Padding="0" Margin="6,0,0,0" ToolTip="Disable hotkey"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <!-- Next Track Row -->
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Next Track" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="13.5" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Settings.NextHotkeyStatus}" Style="{StaticResource HotkeyStatusTextStyle}"/>
+                                        <Button Content="{Binding Settings.NextHotkeyDisplay}" Click="OnRecordHotkeyClicked" Tag="Next">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource TempoKeycapButtonStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Settings.IsRecordingNext}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource TempoAccentContainerBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TempoAccentBrush}"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource TempoAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                        <Button Content="✕" Click="OnClearHotkeyClicked" Tag="Next"
+                                                Visibility="{Binding Settings.HasNextHotkey, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource TempoGhostButtonStyle}" Width="28" Height="28" Padding="0" Margin="6,0,0,0" ToolTip="Disable hotkey"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <!-- Previous Track Row -->
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Previous Track" Foreground="{DynamicResource TempoTextPrimaryBrush}" FontSize="13.5" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Settings.PreviousHotkeyStatus}" Style="{StaticResource HotkeyStatusTextStyle}"/>
+                                        <Button Content="{Binding Settings.PreviousHotkeyDisplay}" Click="OnRecordHotkeyClicked" Tag="Previous">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource TempoKeycapButtonStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Settings.IsRecordingPrevious}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource TempoAccentContainerBrush}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TempoAccentBrush}"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource TempoAccentBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                        <Button Content="✕" Click="OnClearHotkeyClicked" Tag="Previous"
+                                                Visibility="{Binding Settings.HasPreviousHotkey, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource TempoGhostButtonStyle}" Width="28" Height="28" Padding="0" Margin="6,0,0,0" ToolTip="Disable hotkey"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 4: Sync & Qualification -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="SYNC &amp; QUALIFICATION" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,14"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Minimum Listen Time" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Minimum seconds before a track counts" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBox Text="{Binding Settings.MinListenSeconds, UpdateSourceTrigger=LostFocus}" Style="{StaticResource TempoCompactNumberInputStyle}"/>
+                                        <TextBlock Text="sec" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" Width="26"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Minimum Completion" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Or percentage of track duration listened" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBox Text="{Binding Settings.MinCompletionPercent, UpdateSourceTrigger=LostFocus}" Style="{StaticResource TempoCompactNumberInputStyle}"/>
+                                        <TextBlock Text="%" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" Width="26"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Sync Interval" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="How often queued plays upload to your phone" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBox Text="{Binding Settings.SyncIntervalSeconds, UpdateSourceTrigger=LostFocus}" Style="{StaticResource TempoCompactNumberInputStyle}"/>
+                                        <TextBlock Text="sec" Foreground="{DynamicResource TempoTextTertiaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" Width="26"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Auto-discover Phone" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Scan local Wi-Fi automatically if your phone IP changes" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.AutoDiscover}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 5: Smart Media Prioritization -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="SMART MEDIA PRIORITIZATION" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,14"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Preferred Source" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Dedicated music apps take priority over browsers; auto-sync waits 40s to avoid duplicates" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ComboBox Width="160" ItemsSource="{Binding Settings.AvailableSessions}" SelectedItem="{Binding Settings.PreferredSession}" Background="{DynamicResource TempoSurface2Brush}" Foreground="{DynamicResource TempoTextPrimaryBrush}" BorderBrush="{DynamicResource TempoHairlineBrush}" Padding="10,6" Margin="0,0,8,0"/>
+                                        <Button Content="Refresh" Click="OnRefreshSessionsClicked" Style="{StaticResource TempoSecondaryButtonStyle}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Track Web Browsers" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Include Chrome, Firefox, Edge, Brave, Opera, and Zen (private tabs always ignored)" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.TrackBrowsers}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Strict Music Guard" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Filter out non-music videos, generic platform tabs, and adult domains" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.StrictMusicShield}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 6: General & Storage -->
+                        <Border Style="{StaticResource TempoCardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="GENERAL &amp; STORAGE" Style="{StaticResource TempoKickerTextStyle}" Margin="0,0,0,14"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Start with Windows" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Launch minimized to the system tray on sign-in" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.Autostart}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Discord Rich Presence" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Show your currently playing track on your Discord profile" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.DiscordRpcEnabled}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,12"/>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Anonymous Local Telemetry" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TempoTextPrimaryBrush}"/>
+                                        <TextBlock Text="Opt-in local JSONL diagnostics log (never leaves this PC)" FontSize="12" Foreground="{DynamicResource TempoTextSecondaryBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox HorizontalAlignment="Right" IsChecked="{Binding Settings.TelemetryEnabled}" Style="{StaticResource TempoToggleSwitchStyle}"/>
+                                </Grid>
+
+                                <Rectangle Height="1" Fill="{DynamicResource TempoHairlineBrush}" Margin="0,16"/>
+
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="Open Crash Log" Click="OnOpenCrashLogClicked" Style="{StaticResource TempoSecondaryButtonStyle}" Margin="0,0,8,0"/>
+                                        <Button Content="Open Telemetry Log" Click="OnOpenTelemetryLogClicked" Style="{StaticResource TempoSecondaryButtonStyle}"/>
+                                    </StackPanel>
+                                    <Button Content="Clear All Plays" Click="OnClearHistoryClicked" HorizontalAlignment="Right" Style="{StaticResource TempoDangerButtonStyle}"/>
+                                </Grid>
+                            </StackPanel>
                         </Border>
 
                     </StackPanel>

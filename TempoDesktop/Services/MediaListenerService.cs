@@ -1,4 +1,3 @@
-using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -9,10 +8,11 @@ namespace TempoDesktop.Services;
 
 public class MediaListenerService : IDisposable
 {
+    internal const double PausedFlushThresholdSeconds = 300.0;
+
     private readonly ConfigService _configService;
     private readonly DatabaseService _databaseService;
     private readonly MusicGuardService _musicGuardService;
-    private readonly AudioRecognizerService _audioRecognizerService;
     private readonly MediaSessionManager _sessionManagerHelper;
 
     private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
@@ -21,19 +21,24 @@ public class MediaListenerService : IDisposable
     private readonly object _stateLock = new();
     private bool _running;
     private System.Threading.Timer? _progressTimer;
+    private long _updateGeneration;
+    private int _tickCount;
 
     // Track state
     private string _currentTitle = "";
     private string _currentArtist = "";
     private string _currentAlbum = "";
     private string _currentSource = "Desktop";
-    private long _currentDurationMs = 0;
+    private long _currentDurationMs;
     private string? _currentThumbnail;
-    private double _accumulatedPlayTime = 0.0;
+    private double _accumulatedPlayTime;
+    private double _lastTimelinePositionSec;
     private DateTime _trackStartTime = DateTime.UtcNow;
     private DateTime _lastPollTime = DateTime.UtcNow;
-    private bool _isPlaying = false;
-    private bool _isLogged = false;
+    private DateTime? _pausedSinceUtc;
+    private bool _isPlaying;
+    private bool _isQualified;
+    private bool _hasEnqueuedCurrent;
 
     public event Action<NowPlayingInfo?>? PlaybackChanged;
     public event Action<string, string>? TrackLogged;
@@ -44,13 +49,11 @@ public class MediaListenerService : IDisposable
         ConfigService configService,
         DatabaseService databaseService,
         MusicGuardService musicGuardService,
-        AudioRecognizerService audioRecognizerService,
         MediaSessionManager? sessionManagerHelper = null)
     {
         _configService = configService;
         _databaseService = databaseService;
         _musicGuardService = musicGuardService;
-        _audioRecognizerService = audioRecognizerService;
         _sessionManagerHelper = sessionManagerHelper ?? new MediaSessionManager(configService);
     }
 
@@ -67,7 +70,7 @@ public class MediaListenerService : IDisposable
                 _sessionManagerHelper.Initialize(_sessionManager);
                 _sessionManager.CurrentSessionChanged += OnCurrentSessionChanged;
                 _sessionManager.SessionsChanged += OnSessionsChanged;
-                AttachSession(_sessionManagerHelper.SelectBestSession() ?? _sessionManager.GetCurrentSession());
+                AttachSession(_sessionManagerHelper.SelectBestSession());
             }
         }
         catch (Exception ex)
@@ -75,29 +78,27 @@ public class MediaListenerService : IDisposable
             Console.WriteLine($"[GSMTC] Error requesting session manager: {ex.Message}");
         }
 
-        // Lightweight 1-second progress timer for accumulating listen time and checking qualification
+        // Lightweight 1-second timer for accumulating listen time, repeat-one detection, and session re-check
         _progressTimer = new System.Threading.Timer(OnProgressTick, null, 1000, 1000);
-        Console.WriteLine("[GSMTC] Native Windows Media Listener started (Smart Multi-Session + Event-driven)");
+        Console.WriteLine("[GSMTC] Native Windows Media Listener started");
     }
 
     public void RefreshActiveSession()
     {
-        if (_sessionManager != null)
+        if (_sessionManager == null) return;
+        try
         {
-            try
-            {
-                var session = _sessionManagerHelper.SelectBestSession() ?? _sessionManager.GetCurrentSession();
-                AttachSession(session);
-            }
-            catch { }
+            var session = _sessionManagerHelper.SelectBestSession();
+            AttachSession(session);
         }
+        catch { }
     }
 
     private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
         try
         {
-            var session = _sessionManagerHelper.SelectBestSession() ?? sender.GetCurrentSession();
+            var session = _sessionManagerHelper.SelectBestSession();
             AttachSession(session);
         }
         catch (Exception ex)
@@ -110,7 +111,7 @@ public class MediaListenerService : IDisposable
     {
         try
         {
-            var session = _sessionManagerHelper.SelectBestSession() ?? sender.GetCurrentSession();
+            var session = _sessionManagerHelper.SelectBestSession();
             AttachSession(session);
         }
         catch (Exception ex)
@@ -123,6 +124,16 @@ public class MediaListenerService : IDisposable
     {
         lock (_stateLock)
         {
+            string? oldId = _currentSession?.SourceAppUserModelId;
+            string? newId = session?.SourceAppUserModelId;
+
+            // Avoid detaching/re-attaching the exact same session unnecessarily
+            if (_currentSession != null && session != null &&
+                string.Equals(oldId, newId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             if (_currentSession != null)
             {
                 try
@@ -139,10 +150,12 @@ public class MediaListenerService : IDisposable
             {
                 _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
                 _currentSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
-                _ = UpdateMediaStateAsync(_currentSession);
+                long gen = Interlocked.Increment(ref _updateGeneration);
+                _ = UpdateMediaStateAsync(_currentSession, gen);
             }
             else
             {
+                Interlocked.Increment(ref _updateGeneration);
                 HandleMediaStopped();
             }
         }
@@ -150,7 +163,8 @@ public class MediaListenerService : IDisposable
 
     private void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
     {
-        _ = UpdateMediaStateAsync(sender);
+        long gen = Interlocked.Increment(ref _updateGeneration);
+        _ = UpdateMediaStateAsync(sender, gen);
     }
 
     private void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
@@ -158,38 +172,56 @@ public class MediaListenerService : IDisposable
         try
         {
             var playbackInfo = sender.GetPlaybackInfo();
-            if (playbackInfo != null)
+            bool isPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool stateChanged = false;
+
+            lock (_stateLock)
             {
-                bool isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                lock (_stateLock)
+                if (_isPlaying != isPlaying)
                 {
-                    if (_isPlaying != isPlaying)
-                    {
-                        _isPlaying = isPlaying;
-                        _lastPollTime = DateTime.UtcNow;
-                        NotifyPlaybackChanged();
-                    }
+                    _isPlaying = isPlaying;
+                    _pausedSinceUtc = isPlaying ? null : DateTime.UtcNow;
+                    _lastPollTime = DateTime.UtcNow;
+                    stateChanged = true;
                 }
             }
+
+            if (stateChanged)
+            {
+                NotifyPlaybackChanged();
+            }
+
+            // If playback changed in a different session, let SelectBestSession re-evaluate immediately
+            RefreshActiveSession();
         }
         catch { }
     }
 
-    private async Task UpdateMediaStateAsync(GlobalSystemMediaTransportControlsSession session)
+    private async Task UpdateMediaStateAsync(GlobalSystemMediaTransportControlsSession session, long generation)
     {
         try
         {
             var props = await session.TryGetMediaPropertiesAsync();
+            if (generation != Interlocked.Read(ref _updateGeneration))
+                return;
+
+            string appId = session.SourceAppUserModelId ?? "Desktop";
+            if (MediaSessionManager.IsPrivateBrowsingSession(appId))
+            {
+                HandleMediaStopped();
+                return;
+            }
+
             if (props == null || string.IsNullOrWhiteSpace(props.Title))
             {
                 HandleMediaStopped();
                 return;
             }
 
-            string appId = session.SourceAppUserModelId ?? "Desktop";
-            string sourceName = CleanSourceName(appId);
+            string sourceName = MediaSessionManager.CleanSourceName(appId);
+            int tier = MediaSessionManager.DeterminePriorityTier(sourceName, appId);
+            bool isBrowser = tier == 3;
 
-            bool isBrowser = sourceName is "Chrome" or "Edge" or "Firefox" or "Brave" or "Opera";
             if (isBrowser && !_configService.Config.TrackBrowsers)
             {
                 HandleMediaStopped();
@@ -199,8 +231,15 @@ public class MediaListenerService : IDisposable
             var playbackInfo = session.GetPlaybackInfo();
             bool currentlyPlaying = playbackInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 
+            Windows.Media.MediaPlaybackType? playbackType = playbackInfo?.PlaybackType;
+            if (!playbackType.HasValue || playbackType == Windows.Media.MediaPlaybackType.Unknown)
+            {
+                try { playbackType = props.PlaybackType; } catch { }
+            }
+
             var timeline = session.GetTimelineProperties();
             long durationMs = timeline?.EndTime.TotalMilliseconds > 0 ? (long)timeline.EndTime.TotalMilliseconds : 0;
+            double posSec = timeline?.Position.TotalSeconds ?? 0;
 
             string rawTitle = props.Title.Trim();
             string rawArtist = props.Artist?.Trim() ?? "";
@@ -208,7 +247,10 @@ public class MediaListenerService : IDisposable
 
             // Pass through Music Guard & Privacy Shield
             var (finalTitle, finalArtist, finalAlbum, isValidSong) = await ProcessThroughGuardAsync(
-                rawTitle, rawArtist, rawAlbum, sourceName, isBrowser, currentlyPlaying);
+                rawTitle, rawArtist, rawAlbum, sourceName, tier, playbackType);
+
+            if (generation != Interlocked.Read(ref _updateGeneration))
+                return;
 
             if (!isValidSong)
             {
@@ -216,14 +258,21 @@ public class MediaListenerService : IDisposable
                 return;
             }
 
-            // Extract thumbnail
+            bool needThumbnail;
+            lock (_stateLock)
+            {
+                bool trackChanged = !string.Equals(finalTitle, _currentTitle, StringComparison.Ordinal) ||
+                                    !string.Equals(finalArtist, _currentArtist, StringComparison.Ordinal);
+                needThumbnail = trackChanged || string.IsNullOrEmpty(_currentThumbnail);
+            }
+
             string? thumbUri = null;
-            if (props.Thumbnail != null)
+            if (needThumbnail && props.Thumbnail != null)
             {
                 try
                 {
                     using var stream = await props.Thumbnail.OpenReadAsync();
-                    if (stream != null && stream.Size > 0)
+                    if (stream != null && stream.Size > 0 && stream.Size < 2 * 1024 * 1024)
                     {
                         var bytes = new byte[stream.Size];
                         var buffer = bytes.AsBuffer();
@@ -234,11 +283,17 @@ public class MediaListenerService : IDisposable
                 catch { }
             }
 
+            if (generation != Interlocked.Read(ref _updateGeneration))
+                return;
+
+            (string Title, string Artist)? loggedTrack = null;
             lock (_stateLock)
             {
-                if (finalTitle != _currentTitle || finalArtist != _currentArtist)
+                if (!string.Equals(finalTitle, _currentTitle, StringComparison.Ordinal) ||
+                    !string.Equals(finalArtist, _currentArtist, StringComparison.Ordinal))
                 {
-                    EvaluateAndLogCurrent();
+                    // Finalize the previous track with its FULL actual listened_ms before switching
+                    loggedTrack = FinalizeAndEnqueueCurrentLocked();
 
                     _currentTitle = finalTitle;
                     _currentArtist = finalArtist;
@@ -248,12 +303,14 @@ public class MediaListenerService : IDisposable
                     _currentThumbnail = thumbUri;
                     _trackStartTime = DateTime.UtcNow;
                     _accumulatedPlayTime = 0.0;
+                    _lastTimelinePositionSec = posSec;
                     _lastPollTime = DateTime.UtcNow;
                     _isPlaying = currentlyPlaying;
-                    _isLogged = false;
+                    _pausedSinceUtc = currentlyPlaying ? null : DateTime.UtcNow;
+                    _isQualified = false;
+                    _hasEnqueuedCurrent = false;
 
                     Console.WriteLine($"[GSMTC Now Playing] {_currentTitle} — {_currentArtist} ({_currentSource})");
-                    NotifyPlaybackChanged();
                 }
                 else
                 {
@@ -263,11 +320,22 @@ public class MediaListenerService : IDisposable
                     if (string.IsNullOrEmpty(_currentThumbnail) && !string.IsNullOrEmpty(thumbUri))
                         _currentThumbnail = thumbUri;
 
+                    _lastTimelinePositionSec = posSec;
                     _isPlaying = currentlyPlaying;
+                    if (currentlyPlaying)
+                        _pausedSinceUtc = null;
+                    else
+                        _pausedSinceUtc ??= DateTime.UtcNow;
                     _lastPollTime = DateTime.UtcNow;
-                    NotifyPlaybackChanged();
                 }
             }
+
+            if (loggedTrack.HasValue)
+            {
+                TrackLogged?.Invoke(loggedTrack.Value.Title, loggedTrack.Value.Artist);
+            }
+
+            NotifyPlaybackChanged();
         }
         catch (Exception ex)
         {
@@ -275,79 +343,141 @@ public class MediaListenerService : IDisposable
         }
     }
 
+    internal static bool? EvaluateLocalPlayerDecision(
+        string rawTitle,
+        string cleanedArtist,
+        string cleanedAlbum,
+        Windows.Media.MediaPlaybackType? playbackType,
+        bool strictShield,
+        MusicGuardService guard)
+    {
+        if (playbackType == Windows.Media.MediaPlaybackType.Video ||
+            guard.IsLocalVideoFile(rawTitle) ||
+            guard.IsAdultOrExplicit(rawTitle) ||
+            guard.IsNonMusicVideo(rawTitle))
+        {
+            return false;
+        }
+
+        bool hasRealArtist = !string.IsNullOrWhiteSpace(cleanedArtist) &&
+                             !cleanedArtist.Equals("Unknown Artist", StringComparison.OrdinalIgnoreCase);
+
+        if (hasRealArtist)
+            return true;
+
+        bool looksLikeAudio = playbackType == Windows.Media.MediaPlaybackType.Music ||
+                              TitleCleaner.HasAudioFileExtension(rawTitle) ||
+                              !string.IsNullOrWhiteSpace(cleanedAlbum);
+
+        if (strictShield)
+            return false;
+
+        return looksLikeAudio ? true : null;
+    }
+
     private async Task<(string Title, string Artist, string Album, bool IsValidSong)> ProcessThroughGuardAsync(
         string rawTitle,
         string rawArtist,
         string rawAlbum,
         string sourceName,
-        bool isBrowser,
-        bool isPlaying)
+        int tier,
+        Windows.Media.MediaPlaybackType? playbackType)
     {
-        // Dedicated desktop players are trusted
-        bool isDedicated = sourceName is "Spotify" or "Tidal" or "Apple Music" or "Foobar2000" or "AIMP" or "MusicBee";
-        if (isDedicated)
+        var cleaned = TitleCleaner.CleanMediaTitle(rawTitle, rawArtist, rawAlbum);
+
+        // Tier 1: Dedicated music players (Spotify, Mornye, Apple Music, Tidal, Foobar2000, etc.) are trusted
+        if (tier == 1)
         {
-            var cleaned = TitleCleaner.CleanMediaTitle(rawTitle, rawArtist, rawAlbum);
-            return (cleaned.Title, cleaned.Artist, cleaned.Album, true);
+            return (cleaned.Title, cleaned.Artist, cleaned.Album, !string.IsNullOrWhiteSpace(cleaned.Title));
         }
 
-        // Clean browser or general app titles
-        var c = TitleCleaner.CleanMediaTitle(rawTitle, rawArtist, rawAlbum);
+        // Tier 2: General dual audio+video local media players (Media Player, Screenbox, PotPlayer, VLC, MPV)
+        if (tier == 2)
+        {
+            bool? localDecision = EvaluateLocalPlayerDecision(
+                rawTitle,
+                cleaned.Artist,
+                cleaned.Album,
+                playbackType,
+                _configService.Config.StrictMusicShield,
+                _musicGuardService);
 
-        // 1. Adult Shield
+            if (localDecision.HasValue)
+            {
+                return localDecision.Value
+                    ? (cleaned.Title, cleaned.Artist, cleaned.Album, !string.IsNullOrWhiteSpace(cleaned.Title))
+                    : ("", "", "", false);
+            }
+        }
+
+        // 1. Platform/generic tab titles (e.g. "Facebook", "Instagram", "YouTube", "New Tab")
+        if (_musicGuardService.IsBlockedPlatformTitle(cleaned.Title))
+        {
+            return ("", "", "", false);
+        }
+
+        // 2. Adult Shield
         if (_musicGuardService.IsAdultOrExplicit(rawTitle, sourceName))
         {
-            if (_configService.Config.AudioRecognitionEnabled && isPlaying)
-            {
-                var recognized = await _audioRecognizerService.IdentifyCurrentAudioAsync();
-                if (recognized != null)
-                {
-                    return (recognized.Title, recognized.Artist, recognized.Album, true);
-                }
-            }
             return ("", "", "", false);
         }
 
-        // 2. Non-music video tag filter
+        // 3. Non-music video tag filter
         if (_musicGuardService.IsNonMusicVideo(rawTitle))
         {
-            if (_configService.Config.AudioRecognitionEnabled && isPlaying)
-            {
-                var recognized = await _audioRecognizerService.IdentifyCurrentAudioAsync();
-                if (recognized != null)
-                {
-                    return (recognized.Title, recognized.Artist, recognized.Album, true);
-                }
-            }
             return ("", "", "", false);
         }
 
-        // 3. Catalog Validation Check (iTunes)
-        var cat = await _musicGuardService.CheckItunesCatalogAsync(c.Title, c.Artist);
+        // 4. Catalog Validation Check (iTunes)
+        var cat = await _musicGuardService.CheckItunesCatalogAsync(cleaned.Title, cleaned.Artist);
         if (cat.IsVerified)
         {
-            return (cat.VerifiedTitle ?? c.Title, cat.VerifiedArtist ?? c.Artist, cat.VerifiedAlbum ?? c.Album, true);
+            return (cat.VerifiedTitle ?? cleaned.Title, cat.VerifiedArtist ?? cleaned.Artist, cat.VerifiedAlbum ?? cleaned.Album, true);
         }
 
-        // 4. Strict Music Shield
+        // 5. Strict Music Shield rejects unverified browser/general media
         if (_configService.Config.StrictMusicShield)
         {
-            if (_configService.Config.AudioRecognitionEnabled && isPlaying)
-            {
-                var recognized = await _audioRecognizerService.IdentifyCurrentAudioAsync();
-                if (recognized != null)
-                {
-                    return (recognized.Title, recognized.Artist, recognized.Album, true);
-                }
-            }
             return ("", "", "", false);
         }
 
-        return (c.Title, c.Artist, c.Album, true);
+        return (cleaned.Title, cleaned.Artist, cleaned.Album, !string.IsNullOrWhiteSpace(cleaned.Title));
+    }
+
+    private GlobalSystemMediaTransportControlsSession? GetCurrentSessionSnapshot()
+    {
+        lock (_stateLock)
+        {
+            return _currentSession;
+        }
     }
 
     private void OnProgressTick(object? state)
     {
+        if (!_running) return;
+
+        // Every 3 seconds, re-check if a higher-priority session started playing (e.g. Spotify in background)
+        int ticks = Interlocked.Increment(ref _tickCount);
+        if (ticks % 3 == 0)
+        {
+            try
+            {
+                var best = _sessionManagerHelper.SelectBestSession();
+                var current = GetCurrentSessionSnapshot();
+                if (best != null &&
+                    !string.Equals(best.SourceAppUserModelId, current?.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    AttachSession(best);
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        (string Title, string Artist)? repeatedTrack = null;
+        (string Title, string Artist)? flushedPausedTrack = null;
+        bool shouldNotify = false;
+
         lock (_stateLock)
         {
             if (!_running || string.IsNullOrEmpty(_currentTitle))
@@ -363,41 +493,147 @@ public class MediaListenerService : IDisposable
                 }
                 _lastPollTime = now;
 
-                CheckQualification();
-                NotifyPlaybackChanged();
+                // Repeat-one detection via timeline position wrap-around
+                try
+                {
+                    var timeline = _currentSession?.GetTimelineProperties();
+                    if (timeline != null)
+                    {
+                        double newPosSec = timeline.Position.TotalSeconds;
+                        int minSec = _configService.Config.MinListenSeconds;
+                        if (_isQualified &&
+                            _lastTimelinePositionSec > Math.Max(15, minSec) &&
+                            newPosSec >= 0 && newPosSec < 5.0)
+                        {
+                            repeatedTrack = FinalizeAndEnqueueCurrentLocked();
+                            _trackStartTime = DateTime.UtcNow;
+                            _accumulatedPlayTime = 0.0;
+                            _isQualified = false;
+                            _hasEnqueuedCurrent = false;
+                        }
+                        _lastTimelinePositionSec = newPosSec;
+                    }
+                }
+                catch { }
+
+                UpdateQualificationLocked();
+                shouldNotify = true;
             }
+            else
+            {
+                flushedPausedTrack = EvaluatePausedFlushLocked(now);
+            }
+        }
+
+        if (repeatedTrack.HasValue)
+        {
+            TrackLogged?.Invoke(repeatedTrack.Value.Title, repeatedTrack.Value.Artist);
+        }
+
+        if (flushedPausedTrack.HasValue)
+        {
+            TrackLogged?.Invoke(flushedPausedTrack.Value.Title, flushedPausedTrack.Value.Artist);
+            shouldNotify = true;
+        }
+
+        if (shouldNotify)
+        {
+            NotifyPlaybackChanged();
         }
     }
 
-    private void CheckQualification()
+    internal (string Title, string Artist)? EvaluatePausedFlushLocked(DateTime nowUtc)
     {
-        if (_isLogged || string.IsNullOrEmpty(_currentTitle))
+        if (_isPlaying || !_isQualified || _hasEnqueuedCurrent || string.IsNullOrEmpty(_currentTitle))
+            return null;
+
+        _pausedSinceUtc ??= nowUtc;
+        if ((nowUtc - _pausedSinceUtc.Value).TotalSeconds >= PausedFlushThresholdSeconds)
+        {
+            return FinalizeAndEnqueueCurrentLocked();
+        }
+
+        return null;
+    }
+
+    internal void SeedTrackStateForTest(
+        string title,
+        string artist,
+        string album,
+        string source,
+        long durationMs,
+        double accumulatedSec,
+        bool isPlaying,
+        DateTime? pausedSinceUtc)
+    {
+        lock (_stateLock)
+        {
+            _currentTitle = title;
+            _currentArtist = artist;
+            _currentAlbum = album;
+            _currentSource = source;
+            _currentDurationMs = durationMs;
+            _accumulatedPlayTime = accumulatedSec;
+            _trackStartTime = DateTime.UtcNow.AddSeconds(-accumulatedSec);
+            _lastPollTime = DateTime.UtcNow;
+            _isPlaying = isPlaying;
+            _pausedSinceUtc = pausedSinceUtc;
+            _isQualified = false;
+            _hasEnqueuedCurrent = false;
+            UpdateQualificationLocked();
+        }
+    }
+
+    internal (string Title, string Artist)? EvaluatePausedFlushForTest(DateTime nowUtc)
+    {
+        lock (_stateLock)
+        {
+            return EvaluatePausedFlushLocked(nowUtc);
+        }
+    }
+
+    internal (string Title, string Artist)? FinalizeCurrentForTest()
+    {
+        lock (_stateLock)
+        {
+            return FinalizeAndEnqueueCurrentLocked();
+        }
+    }
+
+    private void UpdateQualificationLocked()
+    {
+        if (_isQualified || string.IsNullOrEmpty(_currentTitle))
             return;
 
         int minSec = _configService.Config.MinListenSeconds;
         int minPct = _configService.Config.MinCompletionPercent;
 
         bool meetsMinTime = _accumulatedPlayTime >= minSec;
-        bool meetsPercent = false;
-
-        if (_currentDurationMs > 0)
-        {
-            double listenPct = (_accumulatedPlayTime * 1000.0 / _currentDurationMs) * 100.0;
-            meetsPercent = listenPct >= minPct;
-        }
+        bool meetsPercent = _currentDurationMs > 0 &&
+                            (_accumulatedPlayTime * 1000.0 / _currentDurationMs) * 100.0 >= minPct;
 
         if (meetsMinTime || meetsPercent)
         {
-            LogCurrentTrack();
+            _isQualified = true;
+            Console.WriteLine($"[Qualified] {_currentTitle} by {_currentArtist} ({_accumulatedPlayTime:F0}s so far)");
         }
     }
 
-    private void LogCurrentTrack()
+    private (string Title, string Artist)? FinalizeAndEnqueueCurrentLocked()
     {
-        if (_isLogged || string.IsNullOrEmpty(_currentTitle))
-            return;
+        if (_hasEnqueuedCurrent || string.IsNullOrEmpty(_currentTitle))
+            return null;
+
+        UpdateQualificationLocked();
+        if (!_isQualified)
+            return null;
 
         long listenedMs = (long)(_accumulatedPlayTime * 1000.0);
+        if (_currentDurationMs > 0 && listenedMs > _currentDurationMs)
+        {
+            listenedMs = _currentDurationMs;
+        }
+
         long startUtc = new DateTimeOffset(_trackStartTime).ToUnixTimeMilliseconds();
 
         long id = _databaseService.Enqueue(
@@ -407,42 +643,50 @@ public class MediaListenerService : IDisposable
             durationMs: _currentDurationMs,
             listenedMs: listenedMs,
             sourceApp: _currentSource,
-            timestampUtc: startUtc,
-            thumbnail: _currentThumbnail
-        );
+            timestampUtc: startUtc);
 
+        _hasEnqueuedCurrent = true;
         if (id > 0)
         {
-            _isLogged = true;
             Console.WriteLine($"[Logged Play] Queued: {_currentTitle} by {_currentArtist} ({listenedMs / 1000}s listened)");
-            TrackLogged?.Invoke(_currentTitle, _currentArtist);
+            return (_currentTitle, _currentArtist);
         }
-    }
 
-    private void EvaluateAndLogCurrent()
-    {
-        if (!_isLogged && !string.IsNullOrEmpty(_currentTitle))
-        {
-            CheckQualification();
-        }
+        return null;
     }
 
     private void HandleMediaStopped()
     {
+        (string Title, string Artist)? loggedTrack = null;
+        bool hadTrack = false;
+
         lock (_stateLock)
         {
             if (!string.IsNullOrEmpty(_currentTitle))
             {
-                EvaluateAndLogCurrent();
+                hadTrack = true;
+                loggedTrack = FinalizeAndEnqueueCurrentLocked();
                 _currentTitle = "";
                 _currentArtist = "";
                 _currentAlbum = "";
                 _currentThumbnail = null;
                 _accumulatedPlayTime = 0;
+                _lastTimelinePositionSec = 0;
+                _pausedSinceUtc = null;
                 _isPlaying = false;
-                _isLogged = false;
-                NotifyPlaybackChanged();
+                _isQualified = false;
+                _hasEnqueuedCurrent = false;
             }
+        }
+
+        if (loggedTrack.HasValue)
+        {
+            TrackLogged?.Invoke(loggedTrack.Value.Title, loggedTrack.Value.Artist);
+        }
+
+        if (hadTrack)
+        {
+            NotifyPlaybackChanged();
         }
     }
 
@@ -461,8 +705,9 @@ public class MediaListenerService : IDisposable
                 Source = _currentSource,
                 DurationMs = _currentDurationMs,
                 ListenedMs = (long)(_accumulatedPlayTime * 1000.0),
+                PositionMs = _lastTimelinePositionSec > 0 ? (long)(_lastTimelinePositionSec * 1000.0) : 0,
                 IsPlaying = _isPlaying,
-                IsLogged = _isLogged,
+                IsLogged = _isQualified,
                 Thumbnail = _currentThumbnail
             };
         }
@@ -470,68 +715,62 @@ public class MediaListenerService : IDisposable
 
     private void NotifyPlaybackChanged()
     {
-        var info = GetNowPlaying();
-        PlaybackChanged?.Invoke(info);
+        PlaybackChanged?.Invoke(GetNowPlaying());
     }
 
     public async Task TryTogglePlayPauseAsync()
     {
-        if (_currentSession != null)
+        var session = GetCurrentSessionSnapshot();
+        if (session != null)
         {
-            try { await _currentSession.TryTogglePlayPauseAsync(); } catch { }
+            try { await session.TryTogglePlayPauseAsync(); } catch { }
         }
     }
 
     public async Task TrySkipNextAsync()
     {
-        if (_currentSession != null)
+        var session = GetCurrentSessionSnapshot();
+        if (session != null)
         {
-            try { await _currentSession.TrySkipNextAsync(); } catch { }
+            try { await session.TrySkipNextAsync(); } catch { }
         }
     }
 
     public async Task TrySkipPreviousAsync()
     {
-        if (_currentSession != null)
+        var session = GetCurrentSessionSnapshot();
+        if (session != null)
         {
-            try { await _currentSession.TrySkipPreviousAsync(); } catch { }
+            try { await session.TrySkipPreviousAsync(); } catch { }
         }
-    }
-
-    private static string CleanSourceName(string appId)
-    {
-        string lower = appId.ToLowerInvariant();
-        if (lower.Contains("spotify")) return "Spotify";
-        if (lower.Contains("chrome")) return "Chrome";
-        if (lower.Contains("firefox")) return "Firefox";
-        if (lower.Contains("edge")) return "Edge";
-        if (lower.Contains("brave")) return "Brave";
-        if (lower.Contains("apple") && lower.Contains("music")) return "Apple Music";
-        if (lower.Contains("tidal")) return "Tidal";
-        if (lower.Contains("vlc")) return "VLC";
-        if (lower.Contains("foobar")) return "Foobar2000";
-        if (lower.Contains("aimp")) return "AIMP";
-        if (lower.Contains("musicbee")) return "MusicBee";
-
-        string baseName = Path.GetFileNameWithoutExtension(appId);
-        return string.IsNullOrEmpty(baseName) ? "Desktop" : char.ToUpper(baseName[0]) + baseName[1..];
     }
 
     public void Dispose()
     {
         _running = false;
         _progressTimer?.Dispose();
+        _progressTimer = null;
+
+        GlobalSystemMediaTransportControlsSession? sessionToDetach;
+        // Flush any in-progress qualified play before exiting
+        lock (_stateLock)
+        {
+            FinalizeAndEnqueueCurrentLocked();
+            sessionToDetach = _currentSession;
+            _currentSession = null;
+        }
+
         if (_sessionManager != null)
         {
             try { _sessionManager.CurrentSessionChanged -= OnCurrentSessionChanged; } catch { }
             try { _sessionManager.SessionsChanged -= OnSessionsChanged; } catch { }
         }
-        if (_currentSession != null)
+        if (sessionToDetach != null)
         {
             try
             {
-                _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
-                _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+                sessionToDetach.MediaPropertiesChanged -= OnMediaPropertiesChanged;
+                sessionToDetach.PlaybackInfoChanged -= OnPlaybackInfoChanged;
             }
             catch { }
         }
